@@ -1,93 +1,99 @@
-# dsh-sjtu · 上海交大校园服务
+<div align="center">
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里查询交大课表、成绩、课堂录像、Canvas 作业、教务通知和校园邮箱。插件提供「设置 → 交大账号」、`/sjtu` 命令，以及采用渐进披露设计的 **1 个轻量工具（`sjtu`，内置 `op="help"`）+ 9 个按需加载的领域技能（`sjtu-*`）**，覆盖全部 85 项校园操作（也可通过 `SJTU_TOOL_MODE=flat` 切回 85 个平铺工具），完全独立运行。
+# dsh-sjtu
 
-**校园服务只需登录一次。** 在运行 dsh 的电脑上点击「校园统一登录」，在弹出的交大官网完成 jAccount 认证。插件验证成功后自动关闭窗口，面板显示「已连接」。教务网、研究生系统、课堂视频和交大云盘按需复用这个会话。日常使用只需启动 `dsh web`，无需另外安装 Dela、浏览器扩展或常驻服务。
+<p><a href="README.md"><b>简体中文</b></a> · <a href="README.en.md">English</a></p>
 
-> **运行位置**：请在自己的 Windows、macOS 或 Linux 图形桌面上启动 dsh。认证窗口开在运行 dsh 的电脑上。仅从浏览器访问远程无桌面服务器时，仍可使用公开通知及其他已授权服务，无法在访问者电脑上弹出学校登录窗口。
+<p>
+  <img alt="Version" src="https://img.shields.io/badge/version-1.7.3-4f8cff?style=flat-square">
+  <img alt="DSH" src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-1f6feb?style=flat-square">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-2ea44f?style=flat-square"></a>
+  <img alt="Runtime" src="https://img.shields.io/badge/Node.js-ESM-f7df1e?style=flat-square">
+</p>
 
-## 1. 安装
+<p><b>上海交通大学校园服务 DeepSeek Harness 插件——一次 jAccount 登录，覆盖课表、成绩、课堂录像、Canvas、云盘、邮箱与社区。</b></p>
 
-已验证组合：Node.js 24.23、pnpm 10、`@deepseek-ai/dsh@0.3.0-rc.4`。建议先安装 [Node.js](https://nodejs.org/) 24.23 或同一主版本的更新版本。校园登录需要 Chrome 或 Edge；Linux 也可使用系统 Chromium。默认使用系统钥匙串，Linux 需有已解锁的 Secret Service。
+</div>
 
-在终端中运行以下命令。若已有相同版本的 dsh 和 pnpm，可跳过安装它们的步骤。
+| 项目 | 说明 |
+| --- | --- |
+| 仓库 | <https://github.com/PommesPeter/dsh-sjtu> |
+| 插件入口 | `设置 → 交大账号`、`/sjtu` 命令、`sjtu` 工具 |
+| 当前版本 | `1.7.3` |
+| 运行要求 | `DeepSeek Harness >=0.3.0-rc.4 <0.4.0` · `Node.js ^24.22.3 \|\| >=26.13.1` |
+| 许可协议 | GPL-3.0-or-later |
 
-```sh
-npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-node -v
-pnpm -v
-dsh --version
-```
+## ✨ 核心特性
 
-### 方式 A：从安装包安装（推荐）
+1. **一次 jAccount 登录，多站共享会话**：在运行 DSH 的电脑上完成一次统一身份认证，教务网、研究生系统、课堂视频和交大云盘按需复用同一会话，无需浏览器扩展或额外常驻服务。
+2. **渐进披露：1 个工具 + 9 个领域技能**：默认 `compact` 模式仅注册 1 个轻量 `sjtu` 工具（Schema 约 716 B，较 85 个平铺工具约 39 KB 减少约 98%）和 9 个按需加载的 `sjtu-*` 技能，覆盖全部 85 项操作与 `op="help"`；只读操作支持并发执行（`isConcurrencySafe`），跨轮次工具声明稳定利于 KV Cache 复用，也可设 `SJTU_TOOL_MODE=flat` 切回平铺模式。
+3. **自动跟随 DSH 语言 + 零消耗命令**：自动读取并订阅 `locale.preference`，同步切换提示词、工具与技能描述、命令输出、设置界面和插件详情文档；`/sjtu` 斜杠命令在本地直接执行，不消耗模型额度。
+4. **本地加密存储与安全边界**：默认使用系统钥匙串保存随机 32 字节主密钥，凭据以 AES-256-GCM 加密写入 `~/.dsh-sjtu/accounts.bin`（`0600`）；在线写入、待办变更与自定义目录导出均需 DSH 单次审批，邮件发送严格限制为草稿模式。
 
-下载 `dsh-sjtu-1.7.3.tgz`，进入文件所在目录，直接安装，无需先解压：
+## 🚀 快速安装
 
-```sh
+> **前置要求**：`Node.js ^24.22.3 || >=26.13.1`、`@deepseek-ai/dsh >=0.3.0-rc.4 <0.4.0`、Chrome / Edge（Linux 可用系统 Chromium），以及已解锁的系统钥匙串（macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service）。
+
+### 方式一：DSH 插件页安装（推荐，Desktop / Web 通用）
+
+1. 打开 DeepSeek Harness，进入侧栏 **插件** 页面。
+2. 点击 **添加插件** → **安装第三方插件**。
+3. 输入以下任意一种官方支持的安装来源，确认后完成安装：
+   - **GitHub 仓库**：`https://github.com/PommesPeter/dsh-sjtu` 或 `github:PommesPeter/dsh-sjtu#v1.7.3`（纯 Node.js ESM，无需构建脚本）
+   - **本地 `.tgz` 安装包**：`/path/to/dsh-sjtu-1.7.3.tgz`
+   - **本地仓库目录**：`/path/to/dsh-sjtu`
+
+> 若目标 GitHub 仓库为私有仓库，需要本机具备 Git/SSH 读取权限，或改用本地 `.tgz` / 克隆目录安装。插件页升级第三方插件时，请先**卸载**旧版本，再安装新版本。
+
+### 方式二：DSH CLI 安装（Web / 自定义 profile）
+
+```bash
+# 从 GitHub 标签安装（推荐锁定版本）
+dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.3
+
+# 或从本地 .tgz 安装包安装
 dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
+
+# 或从本地克隆目录安装
+dsh plugin --profile web add ./dsh-sjtu
+
+# 验证并启动 Web
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
+
+# 卸载
+dsh plugin --profile web remove dsh-sjtu
 ```
 
-### 方式 B：从 Git 仓库构建安装包
+> 官方 `dsh plugin` CLI 仅用于 `web` 等非桌面 profile，不管理 `desktop` profile；DSH Desktop 请使用**方式一**在插件页中安装或卸载。
 
-克隆本仓库或解压源码 ZIP，进入包含 `package.json` 的 `dsh-sjtu` 目录，执行：
+## 📖 使用指南
 
-```sh
-npm ci
-npm test
-npm pack
-dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
-dsh web
-```
+### 首次配置
 
-如果安装期间 dsh Web 已运行，请先退出再启动。安装使用 `web` profile；检查命令 `dsh web --dump-config` 应能看到 `id: sjtu` 和 `name: dsh-sjtu`。
+1. 在 DSH 对话框发送 `/sjtu news`，验证插件已正常加载（公开教务通知无需登录）。
+2. 打开 **设置 → 交大账号**，或发送 `/sjtu login`。
+3. 点击 **校园统一登录**，在弹出的交大官网完成 jAccount 登录及二次验证，等待窗口自动关闭、面板显示 **已连接**。
+4. 按需在同一面板分别连接 **Canvas**（个人访问令牌）、**jCourse**（API Key）、**水源社区**（User API Key，默认只读）和 **交大邮箱**（完整 `@sjtu.edu.cn` 地址与密码，IMAP/TLS 993）。
 
-## 2. 第一次使用
+### 支持的服务与内置技能
 
-1. 在 dsh 对话框单独发送 `/sjtu news`。这会列出教务处最近的通知，可以在未绑定账号时检查插件是否正常加载。
-2. 打开 **设置 → 交大账号**，或在对话框单独发送 `/sjtu login`。
-3. 点击 **校园统一登录**。插件会在这台电脑上打开独立浏览器窗口，从 [教务网登录入口](https://i.sjtu.edu.cn/jaccountlogin) 跳至交大统一身份认证。请在 `jaccount.sjtu.edu.cn` 完成本人登录及二次验证。
-4. 保留登录窗口，等待它自动关闭。原面板显示 **已连接** 后即可提问，例如：“帮我查明天的课表，按上课时间列出教室和课程名。”
+| 服务 | 领域技能 | 主要能力 | 授权 |
+| --- | --- | --- | --- |
+| 教务通知与课表 | `sjtu-curriculum`（7） | 公开教务通知与正文、本研实时/离线课表、考试安排 | 通知公开；课表与考试需 jAccount |
+| 教务与培养方案 | `sjtu-academics`（8） | 成绩、分项成绩、官方 GPA 与排名、修业进度、培养计划与方案下载 | jAccount |
+| 课堂视频 | `sjtu-classroom`（6） | 课程与回放列表、画面流、按时间段读文稿、下载视频与完整文稿 | 同一校园会话（或 Canvas 令牌续期） |
+| 交大云盘 | `sjtu-pan`（4） | 列目录、下载单文件、新建目录、上传下载目录内的普通文件 | 同一校园会话 |
+| Canvas | `sjtu-canvas`（14） | 课程、作业、公告、资料搜索、正文阅读、下载与 Markdown 导出 | Canvas 个人访问令牌 |
+| 开课大纲与 jCourse | `sjtu-jcourse`（26） | 官方开课、大纲、教材与进度；jCourse 评价、教师、趋势、记录与投票 | 官方用校园会话；社区用 API Key |
+| 水源社区 | `sjtu-shuiyuan`（10） | 授权校验、分类与主题浏览、搜索、读楼层、导出、回复、私信与点赞 | 水源 User API Key（默认只读） |
+| 交大邮箱 | `sjtu-mail`（6） | 文件夹、内存索引同步、搜索、正文与附件只读、保存附件与草稿 | `@sjtu.edu.cn` 地址与密码 |
+| 待办与日程 | `sjtu-todo`（3） | 本机个人待办增删改查，并与只读 Canvas 作业缓存合并查询 | 本机直接使用 |
 
-验证使用教务网受保护的当学期课表接口。即使课表为空，只要学校返回有效的课表结构，也能完成验证。插件会保存会话，并在后续请求中更新 Cookie。学校要求重新认证时，在账号面板点「重新验证」；切换 jAccount 前先「断开连接」。
+以上 9 个技能加上 1 个全局 `status` 操作，合计 **85 项操作**；模型可随时调用 `sjtu({ op: "help" })` 按需查阅域约定与完整参数 Schema。
 
-从旧版升级时，退出旧的独立登录程序，按上面的方式安装插件，重启 dsh 后在账号面板完成一次登录。新版本使用 dsh 自己的凭据库。
-
-## 3. 能做什么
-
-| 入口 | 功能 | 所需授权 |
-| --- | --- | --- |
-| 教务处 | 通知、原文、附件名称、翻页 | 公开内容可直接查询；部分原文限校内网络 |
-| 校园统一登录 | 本研课表、考试、成绩、绩点、修业进度、培养方案、开课和大纲 | jAccount |
-| 课堂视频 | 查课程、录像、画面、文稿和下载视频 | 同一校园会话，受课程权限限制 |
-| 交大云盘 | 列目录、下载、新建目录和上传文件 | 同一校园会话，受云盘权限限制 |
-| Canvas | 课程、作业、公告、讨论、资料检索与导出 | 在 [Canvas 设置](https://oc.sjtu.edu.cn/profile/settings) 生成访问令牌 |
-| jCourse | 课程与教师评价、个人记录、评价及投票 | 在 [API Key 页面](https://course.sjtu.plus/api-key) 获取密钥 |
-| 水源社区 | 分类、主题、回复、私信和点赞 | 在面板发起授权，按提示确认并粘贴授权密文；默认只读 |
-| 交大邮箱 | 同步、搜索、正文、附件、准备草稿 | 完整的 `@sjtu.edu.cn` 地址和邮箱密码，单独验证 IMAP |
-| 待办 | 新建、查询、更新、删除个人事项；合并 Canvas 作业 | 本机个人待办可直接使用 |
-
-Canvas、jCourse、水源和邮箱有独立的接口授权，按需在账号面板连接。已绑定 Canvas 时，插件也可通过课程中的官方「课堂视频」入口续接视频会话。
-
-### 不用模型的命令
-
-在 dsh 对话框逐条发送。这些命令由插件直接执行，不消耗模型额度。
-
-| 命令 | 作用 |
-| --- | --- |
-| `/sjtu` | 查看帮助 |
-| `/sjtu login` | 打开账号管理面板 |
-| `/sjtu status` | 查看已配置的服务，不返回凭据 |
-| `/sjtu news` | 查看最近 10 条教务通知 |
-| `/sjtu news 选课` | 在最近一页中筛选选课通知 |
-| `/sjtu add 周五前提交实验报告` | 新建一条个人待办 |
-| `/sjtu todos` | 查看个人待办和已同步的作业 |
-| `/sjtu remove 完整UUID` | 将 `完整UUID` 替换成待办编号，删除对应个人事项 |
-
-### 用自然语言提问
-
-先在 dsh 配置模型，并选用允许调用插件工具的会话。以下示例可直接复制：
+<details>
+<summary>展开查看提问示例与同步/缓存机制</summary>
 
 - “同步本学期课表，列出下周一到周五的课程、节次和教室，把时间冲突标出来。”
 - “刷新 Canvas 作业，列出未来七天还没交的作业，附课程名、截止时间和链接。”
@@ -95,69 +101,101 @@ Canvas、jCourse、水源和邮箱有独立的接口授权，按需在账号面�
 - “对比这门课的官方大纲和 jCourse 近两年的评价，分开列出学校要求和学生反馈。”
 - “找出本月教务办发来的邮件，拟一封回复草稿给我审阅。”
 
-### 同步、缓存和写入
+- **课表缓存**：`online_schedule` 与 `graduate_schedule` 查实时数据；`sync_schedule` 写入本地 SQLite 后可用 `query_schedule` 按 `Asia/Shanghai` 日期查询（无法推断学期首日时可传 `semesterStart`）。
+- **Canvas 缓存**：支持实时查询，也可通过 `refresh_canvas_courses`、`refresh_assignments` 同步本地 SQLite，并用 `get_canvas_status` 查看状态。
+- **课堂视频加速**：已绑定 Canvas 令牌时，优先走纯 HTTP Canvas LTI 快速续期 `v.sjtu.edu.cn` 会话（失败自动回退 Playwright），并结合内存 `classroomCache` 与并行分页拉取。
+- **邮箱内存索引**：同步时每夹缓存最近 300 个 UID 元数据（最近 30 封生成预览）；历史全文或实时查询请传 `online: true`。预设 `mail.sjtu.edu.cn`（IMAP/TLS 993、SMTP/TLS 465）。
 
-- **课表**：`sjtu_online_schedule` 和 `sjtu_graduate_schedule` 查实时课表。`sjtu_sync_schedule` 同步学期，之后可用 `sjtu_query_schedule` 按日期查询本地缓存。日期按上海时间解释。若无法推断学期首日，可在同步时提供 `semesterStart`。
-- **Canvas**：先刷新课程和作业，再查离线缓存。可以说“请刷新课程目录，再同步本学期的课程资料”。`sjtu_get_canvas_status` 可查看同步情况。
-- **邮箱**：在面板点「同步收件箱」。每夹同步最近 300 个 UID 的元数据，最近 30 封尝试生成预览。索引只保存在内存里，查历史全文或最新结果可请求实时检索（`online: true`）。预设为 `mail.sjtu.edu.cn`，IMAP/TLS 993，SMTP/TLS 465。
-- **确认操作**：模型执行在线写入、个人待办变更和指定目录导出时需要 dsh 单次审批。云盘上传只接受插件下载目录中的普通文件。jCourse 的修读记录仅用于社区，正式选退课请在学校系统办理。
-- **发送邮件**：模型只能创建草稿。请在已配置邮箱的本机交互终端运行 `dsh plugin --profile web exec dsh-sjtu send 草稿编号`，将 `草稿编号` 换成返回的 `draftId`，审阅收件人、正文和附件后按提示确认。若发送中断，请先核实投递状态，避免重复发送。
+</details>
 
-## 4. 账号、数据和隐私
+### 斜杠命令与 CLI
 
-- 只在可信的个人 dsh 实例中启用。默认按操作系统用户存储凭据，同一实例的工作区共用绑定。密码、令牌和 Cookie 请勿粘贴到对话里。工具查询结果会进入 dsh 会话，并可能发送给所配置的模型提供商。
-- 默认 `keyring` 模式用系统钥匙串保管随机密钥，凭据以 AES-256-GCM 加密，保存在 `~/.dsh-sjtu/accounts.bin`。重启后可复用仍有效的会话。断开连接会删除对应绑定；站点端令牌要在原服务中撤销。
-- `~/.dsh-sjtu/` 中的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite` 是本地业务缓存和待办。`downloads/` 与 `drafts/` 分别保存文件与邮件草稿。这些文件为明文，断开账号后仍保留。清理前请退出 dsh，并备份需要的数据。
-- 没有钥匙串的临时环境可在启动 Web 前设置 `SJTU_WEB_STORE=memory`，重启后需重新配置。自行管理服务器时，可选 `SJTU_WEB_STORE=server`，从密钥管理器注入固定的 `SJTU_VAULT_KEY`（32 字节随机密钥的标准 Base64 编码），持久保留 `~/.dsh-sjtu/web/accounts.bin`。服务器模式和个人 CLI 的钥匙串分开管理。
+| 斜杠命令（零模型消耗） | 作用 |
+| --- | --- |
+| `/sjtu` | 查看帮助 |
+| `/sjtu login` | 打开交大账号管理面板 |
+| `/sjtu status` | 查看本机服务绑定状态（不输出凭据） |
+| `/sjtu news [关键词]` | 查看最近 10 条教务通知，可筛选当前页 |
+| `/sjtu add <标题>` | 新建一条本机个人待办 |
+| `/sjtu todos [关键词]` | 查看个人待办与已同步的 Canvas 作业 |
+| `/sjtu remove <完整UUID>` | 按完整 UUID 删除对应个人待办 |
 
-## 5. 常见问题
+| CLI 命令（`dsh plugin --profile web exec dsh-sjtu ...`） | 作用 |
+| --- | --- |
+| `status` | 输出本机配置状态（JSON，不含凭据） |
+| `login [campus\|canvas\|jcourse\|shuiyuan [--write]\|mail]` | 交互式配置指定服务 |
+| `send <draftId>` | 审阅草稿收件人、正文与附件，确认后通过 SMTP 发送 |
+| `logout [service]` | 清除本机保存的凭据；省略服务名则清除全部 |
 
-**找不到「交大账号」或 `/sjtu` 命令？** 确认插件装在当前 `web` profile，重新启动 `dsh web`，刷新浏览器。运行 `dsh plugin --profile web exec dsh-sjtu status` 检查命令能否启动。
+### 配置、存储与安全
 
-**点击后没有学校窗口？** 确认 dsh 运行在这台电脑的图形桌面中，Chrome 或 Edge 能正常启动。Linux 需要有效的 X11 或 Wayland 会话。可以在启动 dsh 前指定浏览器，例如：
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SJTU_TOOL_MODE` | `compact` | `compact`（1 个 `sjtu` 工具 + 9 个技能）或 `flat`（85 个独立 `sjtu_*` 工具） |
+| `SJTU_LOCALE` | 跟随 DSH `locale.preference` | 强制覆盖插件语言（`zh` 或 `en`） |
+| `SJTU_WEB_STORE` | `keyring` | 凭据存储：`keyring`（系统钥匙串）、`memory`（仅内存）或 `server`（外部密钥） |
+| `SJTU_VAULT_KEY` | *(未设置)* | `server` 模式必填：32 字节 Base64 密钥，读取后从 `process.env` 清除 |
+| `SJTU_BROWSER` | 自动检测 | 指定登录浏览器通道（如 `chrome`、`msedge`） |
+| `SJTU_*` 凭据变量 | *(未设置)* | 如 `SJTU_CANVAS_TOKEN`，覆盖凭据库并标记为外部托管 |
 
-```sh
-# macOS / Linux
-SJTU_BROWSER=msedge dsh web
+- **凭据存储**：`keyring` 模式将随机 32 字节主密钥存入系统钥匙串（`dsh-sjtu` / `vault-v1`），凭据加密存于 `~/.dsh-sjtu/accounts.bin`（`0600`）；`memory` 仅存进程内存；`server` 独立持久化至 `~/.dsh-sjtu/web/accounts.bin`。
+- **缓存与数据**：`~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite`、`downloads/`、`drafts/` 为明文并按账号隔离，断开连接不会自动删除；`mailCache` 与 `classroomCache` 仅在内存中，断开或退出即清空。
+- **审批与发信**：在线写入、个人待办增删改与自定义目录导出均须 DSH 单次审批；模型只能用 `mail_draft` 保存纯文本草稿，实际发送须在终端运行 `send <draftId>` 确认；云盘上传仅限下载目录内的普通文件。
+- **运行边界**：交互式 jAccount 窗口只在运行 DSH 的图形桌面本机弹出，无桌面远程服务器无法向访问者电脑弹窗；部分教务原文与校园接口需校内网或 VPN；jCourse 修读记录不代表正式选退课。
+- **隐私提醒**：请仅在可信个人 DSH 实例中启用，勿将密码、令牌或 Cookie 粘贴进对话；工具返回内容会进入会话上下文并可能发送给所配置的模型提供商。
+
+<details>
+<summary>展开查看常见问题（FAQ）</summary>
+
+- **找不到「交大账号」或 `/sjtu`？** 确认插件已装入当前 profile，重启 DSH 并刷新浏览器；Web 环境可运行 `dsh plugin --profile web exec dsh-sjtu status` 排查。
+- **点击登录没有弹出浏览器？** 确认处于图形桌面且已安装 Chrome / Edge / Chromium（Linux 需有 X11 或 Wayland）。可指定浏览器通道，例如：`SJTU_BROWSER=msedge dsh web`（PowerShell：`$env:SJTU_BROWSER = 'msedge'; dsh web`）。
+- **网页已登录但面板仍在等待？** 请保持窗口打开直至跳回 `i.sjtu.edu.cn` 并完成二次验证；超时上限为 5 分钟，可关闭窗口或点击「取消登录」后重试。
+- **已登录但某门课没有录像？** 请先在 `v.sjtu.edu.cn` 确认该账号是否有权观看对应课程；`/sjtu status` 仅展示本机配置状态。
+
+</details>
+
+## 🛠️ 开发与目录
+
+```text
+dsh-sjtu/
+├── package.json       插件清单与 exports（./client、./locale/*）
+├── cordis.patch.yml   DSH 组合包 patch 入口
+├── index.mjs          插件入口：工具/技能注册、系统指引、审批与语言订阅
+├── catalog.mjs        9 领域目录、紧凑签名、双语描述与 op="help" 生成器
+├── commands.mjs       /sjtu 零模型消耗斜杠命令
+├── client.js          DSH Web / Desktop 设置界面接入
+├── accounts.html      交大账号管理面板页面
+├── accounts.mjs       keyring / memory / server 加密凭据库
+├── runtime.mjs        设置外观、HTTP / IO / 错误公共工具
+├── campus.mjs         Playwright jAccount 登录与共享校园会话
+├── auth.mjs           CLI 交互式登录流程
+├── cli.mjs            独立命令行入口（dsh-sjtu）
+├── services/          教务、课堂、Canvas、jCourse、水源、邮箱、云盘与待办适配器
+├── locale/            zh.json（README.md）与 en.json（README.en.md）
+└── test/              node --test 模拟测试套件
 ```
 
-```powershell
-# Windows PowerShell
-$env:SJTU_BROWSER = 'msedge'
-dsh web
-```
-
-**学校网页已登录，面板还在等待？** 保留学校窗口，等待网页返回教务网。检查是否还有二次验证、是否能正常访问教务系统。登录等待上限为 5 分钟。手动关闭认证窗口或点击「取消登录」即可中止，之后可重新发起。
-
-**已登录但某门课没有录像？** 先确认该账号在学校原站能观看对应课程。统一登录后各服务仍执行自己的权限检查。`/sjtu status` 展示的是本地配置状态。
-
-**怎样升级或卸载？** 用 `dsh plugin --profile web add` 安装新版本的 `.tgz`，重启 dsh 即可。卸载前可先在面板中断开授权，再运行：
-
-```sh
-dsh plugin --profile web remove dsh-sjtu
-```
-
-## 6. 工具效率模式与开发
-
-插件默认启用 **compact 渐进披露模式**，每轮仅向模型暴露 **1 个工具**（`sjtu`，内置 `op="help"` 查状态、域约定、操作签名与完整 Schema），并通过 `ctx.skills` 按需提供 9 个领域技能（`sjtu-academics`、`sjtu-curriculum`、`sjtu-canvas`、`sjtu-classroom`、`sjtu-jcourse`、`sjtu-shuiyuan`、`sjtu-mail`、`sjtu-pan`、`sjtu-todo`），内嵌操作约定与紧凑参数签名；只读操作支持并行执行（`isConcurrencySafe`）。
-
-如需兼容旧版 85 个平铺 `sjtu_*` 工具，可在启动前设置：
-
-```sh
-SJTU_TOOL_MODE=flat dsh web
-```
-
-源码为 Node.js ESM，无需编译。`index.mjs` 注册工具、技能与审批，`catalog.mjs` 维护领域目录、紧凑签名与技能生成器，`client.js` 接入 dsh Web，`accounts.mjs` 和 `accounts.html` 管理授权，`campus.mjs` 处理校园会话，`services/` 为各服务适配器。
-
-```sh
+```bash
 npm ci
 npm test
 npm run sjtu -- status
 npm pack --dry-run
 ```
 
-常规自动化测试使用模拟账号和响应，无需安装 Dela。
+源码为纯 Node.js ESM，无需构建编译；自动化测试使用模拟账号与响应，无需真实校园凭据。
 
-## 许可与致谢
+<details>
+<summary>展开查看版本变更记录（1.6.0 – 1.7.3）</summary>
 
-项目以 [GPL-3.0-or-later](LICENSE) 发布。感谢 [Dela](https://github.com/Chang-Yo/Dela) 和 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的贡献者。来源、对应版本和主要改动见 [NOTICE.md](NOTICE.md)。本项目由社区维护，与学校和上游项目均无官方隶属关系。
+| 版本 | 要点 |
+| --- | --- |
+| `1.7.3` | 修复 `accounts.html` 启动时因 `state` 声明顺序导致的 TDZ `ReferenceError` 卡住问题，并补充启动与语言切换测试 |
+| `1.7.2` | 新增中英双语自动跟随（`locale.preference` / `SJTU_LOCALE`），覆盖宿主、技能、命令、设置界面与详情文档 |
+| `1.7.1` | 升级为 `compact` 渐进披露架构（1 个 `sjtu` 工具 + 9 个 `sjtu-*` 技能），新增纯 HTTP Canvas LTI 课堂视频续期与 `classroomCache` 内存缓存 |
+| `1.6.0` | 首个独立版本，支持原生 jAccount 统一登录与九大校园服务 |
+
+</details>
+
+## 🤝 许可与说明
+
+本项目采用 [GPL-3.0-or-later](LICENSE) 协议发布，来源说明与主要变更记录见 [NOTICE.md](NOTICE.md)。本项目由社区维护，与上海交通大学及 DeepSeek 无官方隶属关系。

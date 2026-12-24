@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+*.tgz
+*.zip
+*.log
+.DS_Store
+.env*
+.dsh/
+.dsh-sjtu/
+*.sqlite*
+*.db
+accounts.bin
+*.pem
+*.key

@@ -1,6 +1,6 @@
 {
   "name": "dsh-sjtu",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "DeepSeek Harness 上海交通大学校园服务插件：jAccount、教务、Canvas、课堂视频、云盘与邮箱",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.mjs",
     "./client": "./client.js",
+    "./locale/*": "./locale/*",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -17,6 +18,8 @@
     "*.mjs",
     "client.js",
     "accounts.html",
+    "locale",
+    "README.en.md",
     "services",
     "cordis.patch.yml",
     "NOTICE.md",

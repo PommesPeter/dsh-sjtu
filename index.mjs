@@ -14,6 +14,8 @@ import {
   buildSystemGuidance,
   describeOperation,
   formatSignature,
+  normalizeLang,
+  operationDescription,
 } from './catalog.mjs';
 
 export const name = 'dsh-sjtu';
@@ -53,44 +55,112 @@ function isHelpOp(op) {
   return normalized === 'help' || normalized === 'sjtu_help';
 }
 
-function validateOperationArgs(entry, opArgs) {
+function detectLocale(settingsService) {
+  if (process.env.SJTU_LOCALE) return normalizeLang(process.env.SJTU_LOCALE);
+  try {
+    const entries = settingsService?.describe?.();
+    if (Array.isArray(entries)) {
+      const localeEntry = entries.find((item) => item?.ns === 'locale');
+      const pref = localeEntry?.value?.preference;
+      if (typeof pref === 'string' && pref.trim()) return normalizeLang(pref);
+    }
+  } catch {
+    // Fall back to system locale when settings is unavailable.
+  }
+  const fallback =
+    process.env.LC_ALL ||
+    process.env.LANG ||
+    Intl.DateTimeFormat().resolvedOptions().locale ||
+    'en';
+  return normalizeLang(fallback);
+}
+
+function createLocaleTracker(ctx, onChange) {
+  let settingsService;
+  let current = detectLocale(undefined);
+  const sync = () => {
+    const next = detectLocale(settingsService);
+    if (next === current) return;
+    current = next;
+    onChange(next);
+  };
+  ctx.inject?.(['settings'], (scope) => {
+    settingsService = scope.settings;
+    sync();
+    const offUpdate = scope.on?.('settings/document-updated', (ns) => {
+      if (ns === 'locale') sync();
+    });
+    const offReload = scope.on?.('app-boot/config-reload', sync);
+    return () => {
+      settingsService = undefined;
+      if (typeof offUpdate === 'function') offUpdate();
+      if (typeof offReload === 'function') offReload();
+    };
+  });
+  return {
+    get: () => {
+      if (process.env.SJTU_LOCALE) return normalizeLang(process.env.SJTU_LOCALE);
+      return current;
+    },
+    sync,
+  };
+}
+
+function validateOperationArgs(entry, opArgs, lang) {
+  const en = normalizeLang(lang) === 'en';
+  const usageLabel = en ? 'Usage' : '参数格式';
   if (!isPlainObject(opArgs)) {
-    throw new ToolArgsError(['args 必须是对象。', `参数格式：${formatSignature(entry)}`]);
+    throw new ToolArgsError([
+      en ? 'args must be a JSON object.' : 'args 必须是对象。',
+      `${usageLabel}: ${formatSignature(entry, lang)}`,
+    ]);
   }
   const spec = entry.spec;
   const unknown = Object.keys(opArgs).filter((key) => !Object.hasOwn(spec.parameters, key));
   if (unknown.length > 0) {
     throw new ToolArgsError([
-      `请仅传入工具声明的参数（未知：${unknown.join(', ')}）。`,
-      `参数格式：${formatSignature(entry)}`,
+      en
+        ? `Only declared parameters are allowed (unknown: ${unknown.join(', ')}).`
+        : `请仅传入工具声明的参数（未知：${unknown.join(', ')}）。`,
+      `${usageLabel}: ${formatSignature(entry, lang)}`,
     ]);
   }
   const violations = validateArgs(spec.parameters, opArgs);
   if (violations.length > 0) {
-    throw new ToolArgsError([...violations, `参数格式：${formatSignature(entry)}`]);
+    throw new ToolArgsError([...violations, `${usageLabel}: ${formatSignature(entry, lang)}`]);
   }
 }
 
-async function runOperation(ctx, accounts, entry, opArgs, exec) {
+async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
+  const en = normalizeLang(lang) === 'en';
   const { agent, callId, signal } = exec;
   signal.throwIfAborted();
-  validateOperationArgs(entry, opArgs);
+  validateOperationArgs(entry, opArgs, lang);
   const needsApproval = entry.approval || opArgs.directory !== undefined;
   if (needsApproval) {
     const approval = ctx.get('approval');
     if (!approval || !agent) {
-      throw new CampusError('缺少交互审批通道，未执行操作。', 'APPROVAL_UNAVAILABLE');
+      throw new CampusError(
+        en ? 'Interactive approval channel unavailable; action cancelled.' : '缺少交互审批通道，未执行操作。',
+        'APPROVAL_UNAVAILABLE',
+      );
     }
+    const desc = operationDescription(entry, lang);
     const decision = await approval.request({
       agent,
       toolName: entry.legacyName,
       callId,
       signal,
-      reason: `确认执行交大操作 ${entry.legacyName}？${entry.spec.description}\n${JSON.stringify(opArgs, null, 2)}`,
+      reason: en
+        ? `Approve SJTU operation ${entry.legacyName}? ${desc}\n${JSON.stringify(opArgs, null, 2)}`
+        : `确认执行交大操作 ${entry.legacyName}？${desc}\n${JSON.stringify(opArgs, null, 2)}`,
     });
     signal.throwIfAborted();
     if (decision !== 'allowed-once') {
-      throw new CampusError('未获本次授权，未执行操作。', 'APPROVAL_REJECTED');
+      throw new CampusError(
+        en ? 'Approval was not granted; action cancelled.' : '未获本次授权，未执行操作。',
+        'APPROVAL_REJECTED',
+      );
     }
   }
   try {
@@ -103,20 +173,27 @@ async function runOperation(ctx, accounts, entry, opArgs, exec) {
     if (error instanceof ServiceError) throw new CampusError(error.message, 'SJTU_SERVICE');
     throw new CampusError(
       needsApproval
-        ? '操作结果未知，请先在原站核对，避免重复提交。'
-        : '无法完成查询，请检查网络、会话和站点权限。',
+        ? en
+          ? 'Operation outcome unknown; check the source site before retrying.'
+          : '操作结果未知，请先在原站核对，避免重复提交。'
+        : en
+          ? 'Request failed; check network, session, and site permissions.'
+          : '无法完成查询，请检查网络、会话和站点权限。',
       'SJTU_REQUEST',
     );
   }
 }
 
-function registerFlat(ctx, entry, accounts) {
+function registerFlat(ctx, entry, accounts, getLang) {
   const { spec, approval, legacyName } = entry;
-  ctx.tools.register(
+  const lang = getLang();
+  const en = lang === 'en';
+  const desc = operationDescription(entry, lang) + (approval ? (en ? ' Requires one-time approval.' : ' 需要用户逐次审批。') : '');
+  return ctx.tools.register(
     defineTool({
       name: legacyName,
       parameters: spec.parameters,
-      description: spec.description + (approval ? ' 需要用户逐次审批。' : ''),
+      description: desc,
       output: {
         schema: { type: 'object', properties: {}, additionalProperties: true },
         render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -124,45 +201,55 @@ function registerFlat(ctx, entry, accounts) {
       isConcurrencySafe: (args) => entry.concurrencySafe && args?.directory === undefined,
       presentCall: (args) => ({
         card: 'generic',
-        title: `交大 · ${entry.domain}/${entry.op}`,
+        title: `${getLang() === 'en' ? 'SJTU' : '交大'} · ${entry.domain}/${entry.op}`,
         kind: approval ? 'edit' : 'read',
         ...(args && Object.keys(args).length ? { rawInput: args } : {}),
       }),
-      execute: (args, exec) => runOperation(ctx, accounts, entry, args, exec),
+      execute: (args, exec) => runOperation(ctx, accounts, entry, args, exec, getLang()),
     }),
   );
 }
 
-function registerCompact(ctx, catalog, accounts) {
+function registerCompact(ctx, catalog, accounts, getLang) {
   const domainIds = catalog.activeDomains.map((domain) => domain.id);
+  const lang = getLang();
+  const en = lang === 'en';
   const helpParams = {
     domain: {
       type: 'string',
       enum: domainIds,
-      description: '查看指定域的使用约定与操作签名。',
+      description: en ? 'Show guidelines and signatures for a domain.' : '查看指定域的使用约定与操作签名。',
     },
     op: {
       type: 'string',
-      description: '查看单个操作的完整参数 Schema。',
+      description: en ? 'Show the full parameter schema for one operation.' : '查看单个操作的完整参数 Schema。',
     },
     query: {
       type: 'string',
-      description: '按关键词搜索操作名或描述。',
+      description: en ? 'Search operations by keyword (Chinese or English).' : '按关键词搜索操作名或描述。',
     },
     schema: {
       type: 'boolean',
-      description: '为 domain/query 结果附带完整参数 Schema，默认 false。',
+      description: en ? 'Include full parameter schemas in domain/query results.' : '为 domain/query 结果附带完整参数 Schema，默认 false。',
     },
   };
 
   function runHelp(helpArgs) {
+    const activeLang = getLang();
+    const isEn = activeLang === 'en';
     if (!isPlainObject(helpArgs)) {
-      throw new ToolArgsError(['help 的 args 必须是对象，支持 { domain?, op?, query?, schema? }。']);
+      throw new ToolArgsError([
+        isEn
+          ? 'help args must be an object: { domain?, op?, query?, schema? }.'
+          : 'help 的 args 必须是对象，支持 { domain?, op?, query?, schema? }。',
+      ]);
     }
     const unknown = Object.keys(helpArgs).filter((key) => !Object.hasOwn(helpParams, key));
     if (unknown.length > 0) {
       throw new ToolArgsError([
-        `help 仅支持参数 domain、op、query、schema（未知：${unknown.join(', ')}）。`,
+        isEn
+          ? `help accepts only domain, op, query, schema (unknown: ${unknown.join(', ')}).`
+          : `help 仅支持参数 domain、op、query、schema（未知：${unknown.join(', ')}）。`,
       ]);
     }
     const violations = validateArgs(helpParams, helpArgs);
@@ -174,23 +261,29 @@ function registerCompact(ctx, catalog, accounts) {
       if (!entry) {
         const suggestions = catalog.suggest(helpArgs.op);
         throw new ToolArgsError([
-          `未知操作 "${helpArgs.op}"。${suggestions.length ? `候选：${suggestions.join(', ')}。` : ''}`,
+          isEn
+            ? `Unknown operation "${helpArgs.op}".${suggestions.length ? ` Suggestions: ${suggestions.join(', ')}.` : ''}`
+            : `未知操作 "${helpArgs.op}"。${suggestions.length ? `候选：${suggestions.join(', ')}。` : ''}`,
         ]);
       }
-      return describeOperation(entry, { schema: true });
+      return describeOperation(entry, { schema: true, lang: activeLang });
     }
     if (helpArgs.domain !== undefined) {
-      const meta = catalog.activeDomains.find((domain) => domain.id === helpArgs.domain);
+      const meta = catalog.domainMeta(helpArgs.domain, activeLang);
       if (!meta) {
-        throw new ToolArgsError([`未知域 "${helpArgs.domain}"。可选：${domainIds.join(', ')}。`]);
+        throw new ToolArgsError([
+          isEn
+            ? `Unknown domain "${helpArgs.domain}". Available: ${domainIds.join(', ')}.`
+            : `未知域 "${helpArgs.domain}"。可选：${domainIds.join(', ')}。`,
+        ]);
       }
       const ops = catalog.byDomain.get(helpArgs.domain) ?? [];
       return {
         domain: meta.id,
         skill: meta.skill,
         label: meta.label,
-        guide: catalog.domainGuide(meta.id),
-        operations: ops.map((entry) => describeOperation(entry, { schema: includeSchema })),
+        guide: catalog.domainGuide(meta.id, activeLang),
+        operations: ops.map((entry) => describeOperation(entry, { schema: includeSchema, lang: activeLang })),
       };
     }
     if (helpArgs.query !== undefined) {
@@ -198,39 +291,43 @@ function registerCompact(ctx, catalog, accounts) {
       return {
         query: helpArgs.query,
         count: matches.length,
-        operations: matches.map((entry) => describeOperation(entry, { schema: includeSchema })),
+        operations: matches.map((entry) => describeOperation(entry, { schema: includeSchema, lang: activeLang })),
       };
     }
     const systemOps = catalog.byDomain.get('system') ?? [];
     return {
       status: accounts.config().status(),
       domains: catalog.activeDomains.map((domain) => ({
-        id: domain.id,
-        skill: domain.skill,
-        label: domain.label,
-        description: domain.description,
+        ...catalog.domainMeta(domain.id, activeLang),
         count: catalog.byDomain.get(domain.id)?.length ?? 0,
       })),
-      system: systemOps.map((entry) => describeOperation(entry, { schema: false })),
-      tip: '先加载对应 sjtu-<域> 技能或调用 sjtu({ op: "help", args: { domain } })，再用 sjtu({ op, args }) 执行。',
+      system: systemOps.map((entry) => describeOperation(entry, { schema: false, lang: activeLang })),
+      tip: isEn
+        ? 'Load the matching sjtu-<domain> skill or call sjtu({ op: "help", args: { domain } }), then invoke sjtu({ op, args }).'
+        : '先加载对应 sjtu-<域> 技能或调用 sjtu({ op: "help", args: { domain } })，再用 sjtu({ op, args }) 执行。',
     };
   }
 
-  ctx.tools.register(
+  return ctx.tools.register(
     defineTool({
       name: 'sjtu',
-      description:
-        '上海交通大学校园服务统一入口（课表、成绩、Canvas、课堂视频、开课大纲、jCourse、水源、邮箱、云盘、待办）。传 op="help" 查状态、域约定、操作签名或完整 Schema；先通过 sjtu-<域> 技能或 help 获取参数后再执行。多个只读操作可并行调用。',
+      description: en
+        ? 'Unified entry for SJTU campus services (timetable, grades, Canvas, classroom recordings, offerings/syllabi, jCourse, Shuiyuan, mail, Pan, todos). Pass op="help" for status, domain guidelines, signatures, or full schemas; load the matching sjtu-<domain> skill first when available. Multiple read-only calls can run in parallel.'
+        : '上海交通大学校园服务统一入口（课表、成绩、Canvas、课堂视频、开课大纲、jCourse、水源、邮箱、云盘、待办）。传 op="help" 查状态、域约定、操作签名或完整 Schema；先通过 sjtu-<域> 技能或 help 获取参数后再执行。多个只读操作可并行调用。',
       parameters: {
         op: {
           type: 'string',
           required: true,
-          description: '操作名（如 help、status、grades、online_schedule、canvas/courses 或 sjtu_*）。',
+          description: en
+            ? 'Operation name (e.g., help, status, grades, online_schedule, canvas/courses, or sjtu_*).'
+            : '操作名（如 help、status、grades、online_schedule、canvas/courses 或 sjtu_*）。',
         },
         args: {
           type: 'object',
           additionalProperties: true,
-          description: '操作参数对象；op="help" 支持 { domain?, op?, query?, schema? }。无参数可省略。',
+          description: en
+            ? 'Arguments object; op="help" accepts { domain?, op?, query?, schema? }. Omit when no arguments are needed.'
+            : '操作参数对象；op="help" 支持 { domain?, op?, query?, schema? }。无参数可省略。',
         },
       },
       output: {
@@ -243,60 +340,58 @@ function registerCompact(ctx, catalog, accounts) {
         return Boolean(entry && entry.concurrencySafe && input?.args?.directory === undefined);
       },
       presentCall: (input) => {
+        const isEn = getLang() === 'en';
         if (isHelpOp(input?.op)) {
           const a = input?.args;
+          const prefix = isEn ? 'SJTU Help' : '交大帮助';
+          const overview = isEn ? 'Overview' : '总览';
           return {
             card: 'generic',
             title: a?.op
-              ? `交大帮助 · ${a.op}`
+              ? `${prefix} · ${a.op}`
               : a?.domain
-                ? `交大帮助 · ${a.domain}`
+                ? `${prefix} · ${a.domain}`
                 : a?.query
-                  ? `交大帮助 · ${a.query}`
-                  : '交大帮助 · 总览',
+                  ? `${prefix} · ${a.query}`
+                  : `${prefix} · ${overview}`,
             kind: 'read',
           };
         }
         const entry = catalog.resolve(input?.op);
         return {
           card: 'generic',
-          title: entry ? `交大 · ${entry.domain}/${entry.op}` : `交大 · ${input?.op ?? ''}`,
+          title: entry
+            ? `${isEn ? 'SJTU' : '交大'} · ${entry.domain}/${entry.op}`
+            : `${isEn ? 'SJTU' : '交大'} · ${input?.op ?? ''}`,
           kind: entry?.approval ? 'edit' : 'read',
           ...(input?.args && Object.keys(input.args).length ? { rawInput: input.args } : {}),
         };
       },
       async execute(input, exec) {
         exec.signal.throwIfAborted();
+        const isEn = getLang() === 'en';
         const unknown = Object.keys(input).filter((key) => key !== 'op' && key !== 'args');
         if (unknown.length > 0) {
-          throw new ToolArgsError([`请仅传入 op 和 args（未知：${unknown.join(', ')}）。`]);
+          throw new ToolArgsError([
+            isEn
+              ? `Only op and args are allowed (unknown: ${unknown.join(', ')}).`
+              : `请仅传入 op 和 args（未知：${unknown.join(', ')}）。`,
+          ]);
         }
         if (isHelpOp(input.op)) return runHelp(input.args ?? {});
         const entry = catalog.resolve(input.op);
         if (!entry) {
           const suggestions = catalog.suggest(input.op);
           throw new ToolArgsError([
-            `未知操作 "${input.op}"。${suggestions.length ? `候选：${suggestions.join(', ')}。` : ''}可用 sjtu({ op: "help" }) 查看全部域与操作。`,
+            isEn
+              ? `Unknown operation "${input.op}".${suggestions.length ? ` Suggestions: ${suggestions.join(', ')}.` : ''} Use sjtu({ op: "help" }) to list all domains and operations.`
+              : `未知操作 "${input.op}"。${suggestions.length ? `候选：${suggestions.join(', ')}。` : ''}可用 sjtu({ op: "help" }) 查看全部域与操作。`,
           ]);
         }
-        return runOperation(ctx, accounts, entry, input.args ?? {}, exec);
+        return runOperation(ctx, accounts, entry, input.args ?? {}, exec, getLang());
       },
     }),
   );
-}
-
-function registerGuidance(ctx, domainIds, toolMode) {
-  ctx.inject?.(['systemPrompt'], (scope) => {
-    const dispose = scope.systemPrompt.section({
-      name: 'dsh-sjtu:guidance',
-      order: 2150,
-      interpolate: false,
-      text: buildSystemGuidance(domainIds, toolMode),
-    });
-    return () => {
-      dispose?.();
-    };
-  });
 }
 
 export function apply(ctx) {
@@ -321,20 +416,76 @@ export function apply(ctx) {
     ...[...communityChanges, ...panChanges].map((spec) => ({ spec, approval: true })),
   ];
   const catalog = buildCatalog(rawEntries);
+  const domainIds = catalog.activeDomains.map((domain) => domain.id);
+
+  let toolDisposers = [];
+  let commandDisposer;
+  let commandScope;
+  let skillControl;
+
+  const disposeAll = (list) => {
+    for (const dispose of list) {
+      if (typeof dispose === 'function') dispose();
+    }
+  };
+
+  let locale;
+  const getLang = () => (locale ? locale.get() : detectLocale(undefined));
+
+  const mountTools = () => {
+    disposeAll(toolDisposers);
+    toolDisposers =
+      toolMode === 'compact'
+        ? [registerCompact(ctx, catalog, accounts, getLang)]
+        : catalog.entries.map((entry) => registerFlat(ctx, entry, accounts, getLang));
+  };
+
+  const mountCommand = () => {
+    if (!commandScope) return;
+    if (typeof commandDisposer === 'function') commandDisposer();
+    commandDisposer = commandScope.commands.register(
+      campusCommand(local, (signal) => toolkit(signal, accounts), getLang),
+    );
+  };
+
+  locale = createLocaleTracker(ctx, () => {
+    mountTools();
+    mountCommand();
+    skillControl?.invalidate?.();
+    ctx.emit?.('system-prompt/change');
+  });
+
+  mountTools();
+  ctx.effect?.(() => () => disposeAll(toolDisposers), 'sjtu: tools');
+
   if (toolMode === 'compact') {
-    registerCompact(ctx, catalog, accounts);
     ctx.inject?.(['skills'], (scope) => {
-      scope.skills.registerProvider(() => catalog.skillProvider());
+      return scope.skills.registerProvider((control) => {
+        skillControl = control;
+        return catalog.skillProvider(getLang);
+      });
     });
-  } else {
-    for (const entry of catalog.entries) registerFlat(ctx, entry, accounts);
   }
-  registerGuidance(
-    ctx,
-    catalog.activeDomains.map((domain) => domain.id),
-    toolMode,
-  );
+
+  ctx.inject?.(['systemPrompt'], (scope) => {
+    const dispose = scope.systemPrompt.section({
+      name: 'dsh-sjtu:guidance',
+      order: 2150,
+      interpolate: false,
+      text: () => buildSystemGuidance(domainIds, toolMode, getLang()),
+    });
+    return () => {
+      if (typeof dispose === 'function') dispose();
+    };
+  });
+
   ctx.inject?.(['commands'], (scope) => {
-    scope.commands.register(campusCommand(local, (signal) => toolkit(signal, accounts)));
+    commandScope = scope;
+    mountCommand();
+    return () => {
+      if (typeof commandDisposer === 'function') commandDisposer();
+      commandDisposer = undefined;
+      commandScope = undefined;
+    };
   });
 }

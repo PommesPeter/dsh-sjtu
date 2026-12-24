@@ -15,20 +15,30 @@ async function temp(t) {
   return path;
 }
 
-test('human command manages local tasks without a model or Canvas binding', async (t) => {
+test('human command manages local tasks without a model or Canvas binding in zh and en', async (t) => {
   const dir = await temp(t);
   const signal = AbortSignal.timeout(10000);
-  const command = campusCommand(todos, () => {
-    const io = createIO(signal, settings({ read: () => ({}) }, {}), dir);
-    io.cachedAssignments = () => cachedAssignments(io);
-    return io;
-  });
+  let lang = 'zh';
+  const command = campusCommand(
+    todos,
+    () => {
+      const io = createIO(signal, settings({ read: () => ({}) }, {}), dir);
+      io.cachedAssignments = () => cachedAssignments(io);
+      return io;
+    },
+    () => lang,
+  );
   const send = (rawInput) => command.handler({ rawInput, signal });
+  assert.equal((await send(' login')).text, '打开交大账号管理');
   const added = await send(' add 完成报告');
   const id = added.text.match(/[a-f0-9-]{36}/)[0];
   assert((await send(' todos')).text.includes('完成报告'));
+  lang = 'en';
+  assert.equal((await send(' login')).text, 'Open SJTU Accounts');
+  assert((await send(' todos')).text.includes('1 total, showing 1'));
+  assert((await send(' status')).text.includes('SJTU'));
   assert.equal((await send(' remove ' + id)).kind, 'success');
-  assert(!(await send(' todos')).text.includes('完成报告'));
+  assert((await send(' todos')).text.includes('No todos yet'));
 });
 
 test('standalone registration protects arbitrary export directories and personal data changes', async (t) => {

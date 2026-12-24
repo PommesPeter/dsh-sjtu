@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>账号管理 · 上海交通大学校园服务</title>
+  <title>SJTU Accounts · 上海交通大学校园服务</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -121,21 +121,21 @@
   </svg>
   <div class="app">
     <header>
-      <h1>交大账号</h1>
+      <h1 id="heading">交大账号</h1>
       <div class="tools">
-        <a id="back" href="/"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>返回 dsh</a>
+        <a id="back" href="/"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg><span id="back-label">返回 dsh</span></a>
         <button id="refresh" type="button" aria-label="刷新状态" title="刷新状态"><svg class="icon" aria-hidden="true"><use href="#refresh-icon"/></svg></button>
       </div>
     </header>
-    <p class="subtitle">连接后，即可在对话中使用校园服务。<span id="count"></span></p>
+    <p class="subtitle"><span id="subtitle-text">连接后，即可在对话中使用校园服务。</span><span id="count"></span></p>
     <main id="services" aria-label="校园服务"></main>
     <div id="editor" class="editor" hidden><div id="detail"></div><div id="notice" role="status"></div><div id="error" role="alert"></div></div>
     <div id="load" role="status">正在读取账号状态…</div>
-    <noscript>请启用 JavaScript 后重新打开账号管理。</noscript>
+    <noscript>Please enable JavaScript and reopen account settings.</noscript>
     <footer>
       <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
       <div><p id="storage" hidden><strong id="storage-title"></strong><span id="storage-info"></span></p>
-        <p>请只在个人电脑上连接账号，勿将密码和令牌发送到对话中。</p>
+        <p id="privacy-note">请只在个人电脑上连接账号，勿将密码和令牌发送到对话中。</p>
       </div>
     </footer>
   </div>
@@ -143,6 +143,226 @@
     'use strict';
     const root = document.documentElement;
     const frame = window.frameElement;
+    const $ = id => document.getElementById(id);
+    const getLang = () => {
+      const raw =
+        (frame && frame.ownerDocument?.documentElement?.lang) ||
+        root.lang ||
+        navigator.language ||
+        'en';
+      return /^zh\b/i.test(raw) ? 'zh' : 'en';
+    };
+    let lang = getLang();
+    const I18N = {
+      zh: {
+        title: '账号管理 · 上海交通大学校园服务',
+        heading: '交大账号',
+        back: '返回 dsh',
+        refresh: '刷新状态',
+        subtitle: '连接后，即可在对话中使用校园服务。',
+        servicesAria: '校园服务',
+        loading: '正在读取账号状态…',
+        privacy: '请只在个人电脑上连接账号，勿将密码和令牌发送到对话中。',
+        connectedCount: (c, n) => `已连接 ${c} / ${n}`,
+        managed: '已托管',
+        connected: '已连接',
+        disconnected: '未连接',
+        hide: '收起',
+        view: '查看',
+        manage: '管理',
+        signIn: '登录',
+        requirements: '查看要求',
+        connect: '连接',
+        tempCreds: '临时凭据',
+        encryptedStorage: '加密存储',
+        memInfo: '凭据保存在内存中，服务重启后需重新连接。',
+        srvInfo: '实例凭据经 AES 加密保存，服务重启后自动恢复。',
+        keyInfo: '凭据在运行 dsh 的电脑上加密保存，密钥由系统钥匙串保管。',
+        canvasStep: '创建访问令牌',
+        canvasDesc: '在个人设置的「已批准的集成」中生成新令牌，复制后回到此页。',
+        canvasLink: '打开 Canvas 设置',
+        canvasLabel: '访问令牌',
+        canvasPlaceholder: '粘贴 Canvas 访问令牌',
+        jcourseStep: '获取 API Key',
+        jcourseDesc: '登录选课社区，在 API Key 页面生成并复制密钥。',
+        jcourseLink: '打开 jCourse 密钥页',
+        jcourseLabel: 'API Key',
+        jcoursePlaceholder: '粘贴 jCourse API Key',
+        mailAddr: '交大邮箱地址',
+        mailAddrPh: '完整的 @sjtu.edu.cn 地址',
+        mailPass: '密码',
+        mailPassPh: '交大邮箱密码（通常为 jAccount 密码）',
+        mailHint: '交大邮箱服务器已预设。当前 dsh 服务器将接收邮箱地址和密码，通过 IMAP 加密验证。此处单独登录邮箱，与校园网页登录分开。',
+        mailDetails: '收发方式和缓存范围',
+        mailDetailsBody: 'mail.sjtu.edu.cn · 收信 IMAP 993 · 发信 SMTP 465（均使用 TLS）。主动同步时每夹最多 300 封，最近 30 封尝试提取预览。索引保存在内存，正文和附件按需获取。',
+        shuiyuanWriteTitle: '授权读取和写入',
+        shuiyuanReadTitle: '授权只读访问',
+        shuiyuanGrantDesc: '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。',
+        shuiyuanLink: '前往水源授权',
+        shuiyuanPayload: '授权密文',
+        shuiyuanPayloadPh: '粘贴本次水源授权返回的密文',
+        shuiyuanWriteCheck: '允许写入（回复、私信和点赞）',
+        shuiyuanScopeTitle: '选择授权范围',
+        shuiyuanScopeHint: '默认只读。生成链接后，前往水源确认授权，再将授权密文粘贴回本页。',
+        campusWaitTitle: '等待 jAccount 验证',
+        campusWaitDesc: '请在独立窗口完成学校登录，按需进行二次验证。验证成功后窗口将自动关闭，最长等待 5 分钟。',
+        cancelLogin: '取消登录',
+        campusHint: '将在运行 dsh 的电脑上打开学校登录页。请使用 jAccount 登录，验证成功后自动连接。',
+        goLogin: '前往学校登录',
+        genLink: '生成授权链接',
+        verifyConnect: '验证并连接',
+        cancelAuth: '取消授权',
+        cancel: '取消',
+        disconnectTitle: (n) => `确认断开${n}的连接？`,
+        disconnectCampus: '将清除教务网、研究生系统、课堂视频和云盘共用的 jAccount 会话。下载文件和本地缓存会保留。',
+        disconnectOther: '将移除此服务的凭据。已下载的文件和本地缓存会保留。',
+        confirmDisconnect: '确认断开',
+        mailSyncHint: '收件箱按需同步，每次最多更新最近 300 个 UID 的标题和可用预览。缓存只保留在当前进程中。',
+        verifyBtn: '验证连接',
+        syncBtn: '同步收件箱',
+        removeBtn: '断开连接',
+        editBtn: '更换授权',
+        envManaged: '此账号由服务器环境变量管理。',
+        envManagedFull: '此服务由运行 dsh 的环境变量托管。如需更换或移除凭据，请在该环境中修改配置。',
+        noDesktop: '当前 dsh 运行环境没有图形桌面。请在你的电脑上启动 dsh web，进入「设置 → 交大账号」登录。',
+        savedHint: '已保存此服务的凭据。验证连接可以检查授权是否仍然有效。',
+        switchHint: '如需切换 jAccount，请先断开连接。',
+        reverify: '重新验证',
+        pendingStatus: '正在读取账号状态…',
+        pendingCampus: '正在打开交大统一身份认证…',
+        pendingWork: '正在处理，请稍候…',
+        opFailed: '操作未完成，请重试。',
+        doneConnect: '已连接。',
+        doneVerify: '连接验证通过。',
+        doneDisconnect: '已断开连接。',
+        doneCancel: '已取消授权。',
+        netError: '无法读取服务器响应。请检查 dsh 登录状态和网络连接，然后重试。',
+        loginInterrupted: '登录中断，请重试。',
+        requiredField: '请填写此项。',
+        invalidMail: '请输入完整的 @sjtu.edu.cn 邮箱地址。',
+        invalidToken: '请仅粘贴完整的令牌或密钥。',
+      },
+      en: {
+        title: 'Accounts · SJTU Campus Services',
+        heading: 'SJTU Accounts',
+        back: 'Back to dsh',
+        refresh: 'Refresh status',
+        subtitle: 'Connect services to use them in conversations.',
+        servicesAria: 'Campus services',
+        loading: 'Loading account status…',
+        privacy: 'Only connect accounts on your personal computer. Never paste passwords or tokens into chat.',
+        connectedCount: (c, n) => `${c} / ${n} connected`,
+        managed: 'Managed',
+        connected: 'Connected',
+        disconnected: 'Not connected',
+        hide: 'Hide',
+        view: 'View',
+        manage: 'Manage',
+        signIn: 'Sign in',
+        requirements: 'Requirements',
+        connect: 'Connect',
+        tempCreds: 'Temporary credentials',
+        encryptedStorage: 'Encrypted storage',
+        memInfo: 'Credentials stay in memory and must be reconnected after restart.',
+        srvInfo: 'Credentials are AES-encrypted and restored automatically after restart.',
+        keyInfo: 'Credentials are encrypted on this machine; the wrapping key is stored in the OS keychain.',
+        canvasStep: 'Create Access Token',
+        canvasDesc: 'Generate a new token under Approved Integrations in your Canvas profile, then paste it here.',
+        canvasLink: 'Open Canvas Settings',
+        canvasLabel: 'Access Token',
+        canvasPlaceholder: 'Paste Canvas access token',
+        jcourseStep: 'Get API Key',
+        jcourseDesc: 'Sign in to jCourse, generate an API key, and paste it here.',
+        jcourseLink: 'Open jCourse API Key Page',
+        jcourseLabel: 'API Key',
+        jcoursePlaceholder: 'Paste jCourse API key',
+        mailAddr: 'SJTU Email Address',
+        mailAddrPh: 'Full @sjtu.edu.cn address',
+        mailPass: 'Password',
+        mailPassPh: 'SJTU Mail password (usually your jAccount password)',
+        mailHint: 'Server settings are preconfigured. Your local dsh instance verifies credentials over encrypted IMAP. Separate from campus SSO.',
+        mailDetails: 'Protocol & cache scope',
+        mailDetailsBody: 'mail.sjtu.edu.cn · IMAP 993 · SMTP 465 (TLS). Manual sync caches up to 300 UIDs per folder with previews for the latest 30. Index lives in memory only.',
+        shuiyuanWriteTitle: 'Authorize read & write access',
+        shuiyuanReadTitle: 'Authorize read-only access',
+        shuiyuanGrantDesc: 'Open the authorization page within 5 minutes, confirm permissions, and paste the full encrypted payload here.',
+        shuiyuanLink: 'Open Shuiyuan Authorization',
+        shuiyuanPayload: 'Authorization Payload',
+        shuiyuanPayloadPh: 'Paste the payload returned by Shuiyuan',
+        shuiyuanWriteCheck: 'Allow write actions (reply, message, and like)',
+        shuiyuanScopeTitle: 'Select permission scope',
+        shuiyuanScopeHint: 'Read-only by default. Generate a link, approve on Shuiyuan, and paste the returned payload back here.',
+        campusWaitTitle: 'Waiting for jAccount sign-in',
+        campusWaitDesc: 'Complete sign-in (and 2FA if prompted) in the browser window. It closes automatically on success (up to 5 minutes).',
+        cancelLogin: 'Cancel Sign-In',
+        campusHint: 'Opens the official SJTU sign-in page on this machine. Sign in with jAccount to connect automatically.',
+        goLogin: 'Open SJTU Sign-In',
+        genLink: 'Generate Auth Link',
+        verifyConnect: 'Verify & Connect',
+        cancelAuth: 'Cancel Auth',
+        cancel: 'Cancel',
+        disconnectTitle: (n) => `Disconnect ${n}?`,
+        disconnectCampus: 'Clears the shared jAccount session used by the teaching site, graduate portal, classroom video, and Pan. Local caches and downloads are kept.',
+        disconnectOther: 'Removes credentials for this service. Downloaded files and local caches are kept.',
+        confirmDisconnect: 'Disconnect',
+        mailSyncHint: 'Inbox syncs on demand (up to the latest 300 UID headers and previews). Cache stays in the current process memory.',
+        verifyBtn: 'Verify',
+        syncBtn: 'Sync Inbox',
+        removeBtn: 'Disconnect',
+        editBtn: 'Replace Auth',
+        envManaged: 'Managed by server environment variables.',
+        envManagedFull: 'This service is managed by environment variables on the host running dsh. Update configuration there to change or remove it.',
+        noDesktop: 'No graphical desktop is available here. Run dsh web on your personal computer and sign in under Settings → SJTU Accounts.',
+        savedHint: 'Credentials are saved locally. Verify to check whether authorization is still valid.',
+        switchHint: 'Disconnect first to switch jAccount.',
+        reverify: 'Re-verify',
+        pendingStatus: 'Loading account status…',
+        pendingCampus: 'Opening SJTU unified sign-in…',
+        pendingWork: 'Working, please wait…',
+        opFailed: 'Operation failed. Please try again.',
+        doneConnect: 'Connected.',
+        doneVerify: 'Verification succeeded.',
+        doneDisconnect: 'Disconnected.',
+        doneCancel: 'Authorization cancelled.',
+        netError: 'Could not read server response. Check dsh status and network connection, then retry.',
+        loginInterrupted: 'Sign-in interrupted. Please try again.',
+        requiredField: 'Please fill out this field.',
+        invalidMail: 'Enter a complete @sjtu.edu.cn email address.',
+        invalidToken: 'Paste a complete token or key with no whitespace.',
+      },
+    };
+    const tr = () => I18N[lang];
+    const catalogData = {
+      zh: {
+        canvas: { name: 'Canvas', description: '课程资料、公告和作业截止时间' },
+        jcourse: { name: 'jCourse', description: '选课社区、教师评价和修读记录' },
+        shuiyuan: { name: '水源社区', description: '浏览话题、回复和私信' },
+        mail: { name: '交大邮箱', description: '查收邮件、下载附件和准备草稿' },
+        campus: { name: '校园统一登录', description: '一次登录，访问教务网、研究生系统、课堂视频和交大云盘' },
+      },
+      en: {
+        canvas: { name: 'Canvas', description: 'Course materials, announcements, and assignment deadlines' },
+        jcourse: { name: 'jCourse', description: 'Community course reviews, instructors, and records' },
+        shuiyuan: { name: 'Shuiyuan', description: 'Browse topics, reply, and send private messages' },
+        mail: { name: 'SJTU Mail', description: 'Read messages, save attachments, and prepare drafts' },
+        campus: { name: 'Campus Sign-In', description: 'Single jAccount sign-in for teaching site, graduate portal, recordings, and Pan' },
+      },
+    };
+    const getCatalog = () => catalogData[lang];
+    function applyStaticText() {
+      const m = tr();
+      root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.title = m.title;
+      $('heading').textContent = m.heading;
+      $('back-label').textContent = m.back;
+      $('refresh').setAttribute('aria-label', m.refresh);
+      $('refresh').title = m.refresh;
+      $('subtitle-text').textContent = m.subtitle;
+      $('services').setAttribute('aria-label', m.servicesAria);
+      $('privacy-note').textContent = m.privacy;
+      if (!state) $('load').textContent = m.loading;
+    }
+    applyStaticText();
     if (frame && frame.ownerDocument.body) {
       root.classList.add('embedded');
       root.classList.toggle('modal',frame.hasAttribute('data-sjtu-dialog'));
@@ -154,6 +374,7 @@
         }
       });
       const host = frame.ownerDocument.body;
+      const hostRoot = frame.ownerDocument.documentElement;
       const syncTheme = () => {
         const css = parent.getComputedStyle(host);
         const tokens = {surface:'bg-layer-2', input:'bg-layer-1', text:'label-primary', secondary:'label-secondary', muted:'label-tertiary', line:'settings-card-stroke',thin:'border-l3',soft:'bg-module-platform',hover:'interactive-bg-hover',brand:'button-primary-fill','on-brand':'label-primary-foreground',focus:'state-business-primary',error:'state-error-primary',success:'state-success-primary'};
@@ -165,21 +386,22 @@
         root.style.setProperty('--radius', css.getPropertyValue('--dsw-radius-xl') || '20px');
         root.style.colorScheme = host.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
       };
+      const syncLang = () => {
+        const next = getLang();
+        if (next === lang) return;
+        lang = next;
+        applyStaticText();
+        if (state) render();
+      };
       syncTheme();
       const theme = new MutationObserver(syncTheme);
       theme.observe(host,{attributes:true,attributeFilter:['style','data-ds-dark-theme']});
+      const langObserver = new MutationObserver(syncLang);
+      if (hostRoot) langObserver.observe(hostRoot, { attributes: true, attributeFilter: ['lang'] });
       const size = new ResizeObserver(()=> {frame.style.height = Math.ceil(document.body.getBoundingClientRect().height) + 'px'});
       size.observe(document.body);
-      window.addEventListener('pagehide',()=>{theme.disconnect();size.disconnect()},{once:true});
+      window.addEventListener('pagehide',()=>{theme.disconnect();langObserver.disconnect();size.disconnect()},{once:true});
     }
-    const $ = id => document.getElementById(id);
-    const catalog = {
-      canvas: { name: 'Canvas', description: '课程资料、公告和作业截止时间' },
-      jcourse: { name: 'jCourse', description: '选课社区、教师评价和修读记录' },
-      shuiyuan: { name: '水源社区', description: '浏览话题、回复和私信' },
-      mail: { name: '交大邮箱', description: '查收邮件、下载附件和准备草稿' },
-      campus: { name: '校园统一登录', description: '一次登录，访问教务网、研究生系统、课堂视频和交大云盘' },
-    };
     let state, grant, busy = false, selected = null, mode = 'view';
     const editor = $('editor');
     const detail = $('detail');
@@ -244,6 +466,8 @@
       detail.append(row);
     }
     function renderList() {
+      const m = tr();
+      const catalog = getCatalog();
       $('services').after(editor);
       editor.hidden = !selected;
       $('services').replaceChildren();
@@ -251,14 +475,14 @@
       for (const [key, item] of Object.entries(catalog)) {
         const { configured, managed } = state.services[key];
         if (configured) count++;
-        const status = managed ? '已托管' : configured ? '已连接' : '未连接';
+        const status = managed ? m.managed : configured ? m.connected : m.disconnected;
         const open = key === selected;
         const row = node('section','',open ? 'row open' : 'row');
         const tab = node('button', '', 'service');
         tab.type = 'button';
         tab.dataset.service = key;
-        const action = open ? '收起' : managed ? '查看' : configured ? '管理' : key==='campus' ? (state.desktop?'登录':'查看要求') : '连接';
-        tab.setAttribute('aria-label', `${item.name}，${status}，${action}`);
+        const action = open ? m.hide : managed ? m.view : configured ? m.manage : key==='campus' ? (state.desktop?m.signIn:m.requirements) : m.connect;
+        tab.setAttribute('aria-label', `${item.name}, ${status}, ${action}`);
         tab.setAttribute('aria-expanded', String(open));
         if (open) tab.setAttribute('aria-controls', 'editor');
         const tile = node('span', '', 'tile');
@@ -279,56 +503,54 @@
         if(open) row.append(editor);
         $('services').append(row);
       }
-      $('count').textContent = `已连接 ${count} / ${Object.keys(catalog).length}`;
+      $('count').textContent = m.connectedCount(count, Object.keys(catalog).length);
       const memory = state.storage === 'memory';
       $('storage').hidden = false;
-      $('storage-title').textContent = memory ? '临时凭据' : '加密存储';
-      $('storage-info').textContent = memory ? '凭据保存在内存中，服务重启后需重新连接。'
-        : state.storage === 'server' ? '实例凭据经 AES 加密保存，服务重启后自动恢复。'
-        : '凭据在运行 dsh 的电脑上加密保存，密钥由系统钥匙串保管。';
+      $('storage-title').textContent = memory ? m.tempCreds : m.encryptedStorage;
+      $('storage-info').textContent = memory ? m.memInfo : state.storage === 'server' ? m.srvInfo : m.keyInfo;
     }
     function renderEditor() {
+      const m = tr();
       if (selected === 'canvas' || selected === 'jcourse') {
         if (selected === 'canvas') {
-          step('创建访问令牌', '在个人设置的「已批准的集成」中生成新令牌，复制后回到此页。',
-            link('打开 Canvas 设置', 'https://oc.sjtu.edu.cn/profile/settings'));
-          field('token', '访问令牌', '粘贴 Canvas 访问令牌');
+          step(m.canvasStep, m.canvasDesc, link(m.canvasLink, 'https://oc.sjtu.edu.cn/profile/settings'));
+          field('token', m.canvasLabel, m.canvasPlaceholder);
         } else {
-          step('获取 API Key', '登录选课社区，在 API Key 页面生成并复制密钥。',
-            link('打开 jCourse 密钥页', 'https://course.sjtu.plus/api-key'));
-          field('token', 'API Key', '粘贴 jCourse API Key');
+          step(m.jcourseStep, m.jcourseDesc, link(m.jcourseLink, 'https://course.sjtu.plus/api-key'));
+          field('token', m.jcourseLabel, m.jcoursePlaceholder);
         }
       } else if (selected === 'mail') {
-        field('user', '交大邮箱地址', '完整的 @sjtu.edu.cn 地址', 'email');
-        field('password', '密码', '交大邮箱密码（Dela 预设为 jAccount 密码）');
-        detail.append(node('p','交大邮箱服务器已预设。当前 dsh 服务器将接收邮箱地址和密码，通过 IMAP 加密验证。此处单独登录邮箱，与校园网页登录分开。','hint'));
-        const explain=node('details');explain.append(node('summary','收发方式和缓存范围'),node('p','mail.sjtu.edu.cn · 收信 IMAP 993 · 发信 SMTP 465（均使用 TLS）。主动同步时每夹最多 300 封，最近 30 封尝试提取预览。索引保存在内存，正文和附件按需获取。'));detail.append(explain);
+        field('user', m.mailAddr, m.mailAddrPh, 'email');
+        field('password', m.mailPass, m.mailPassPh);
+        detail.append(node('p', m.mailHint, 'hint'));
+        const explain=node('details');explain.append(node('summary', m.mailDetails), node('p', m.mailDetailsBody));detail.append(explain);
       } else if (selected === 'shuiyuan') {
         if (grant) {
-          step(grant.write ? '授权读取和写入' : '授权只读访问', '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。', link('前往水源授权', grant.url));
-          field('payload', '授权密文', '粘贴本次水源授权返回的密文');
+          step(grant.write ? m.shuiyuanWriteTitle : m.shuiyuanReadTitle, m.shuiyuanGrantDesc, link(m.shuiyuanLink, grant.url));
+          field('payload', m.shuiyuanPayload, m.shuiyuanPayloadPh);
         } else {
           const check = node('input');
           check.type = 'checkbox';
           check.id = 'write';
           const caption = node('label', '', 'check');
           caption.htmlFor = check.id;
-          caption.append(check, '允许写入（回复、私信和点赞）');
-          detail.append(node('h3', '选择授权范围'), caption,
-            node('p', '默认只读。生成链接后，前往水源确认授权，再将授权密文粘贴回本页。', 'hint'));
+          caption.append(check, m.shuiyuanWriteCheck);
+          detail.append(node('h3', m.shuiyuanScopeTitle), caption, node('p', m.shuiyuanScopeHint, 'hint'));
         }
       } else if (grant) {
-        step('等待 jAccount 验证','请在独立窗口完成学校登录，按需进行二次验证。验证成功后窗口将自动关闭，最长等待 5 分钟。');
-        actions(button('cancel','取消登录'));return;
+        step(m.campusWaitTitle, m.campusWaitDesc);
+        actions(button('cancel', m.cancelLogin));return;
       } else {
-        detail.append(node('p', '将在运行 dsh 的电脑上打开学校登录页。请使用 jAccount 登录，验证成功后自动连接。', 'hint'));
+        detail.append(node('p', m.campusHint, 'hint'));
       }
       const start = !grant && (selected === 'shuiyuan' || selected === 'campus');
-      const label = start ? (selected === 'campus' ? '前往学校登录' : '生成授权链接') : '验证并连接';
-      const buttons = [button('cancel', grant ? '取消授权' : '取消'),button(start ? 'start' : 'connect', label, 'primary')];
+      const label = start ? (selected === 'campus' ? m.goLogin : m.genLink) : m.verifyConnect;
+      const buttons = [button('cancel', grant ? m.cancelAuth : m.cancel), button(start ? 'start' : 'connect', label, 'primary')];
       actions(...buttons);
     }
     function render() {
+      const m = tr();
+      const catalog = getCatalog();
       renderList();
       $('load').hidden=true;
       detail.replaceChildren();
@@ -338,33 +560,31 @@
       const { name } = catalog[selected];
       const campus = selected === 'campus';
       if (mode === 'disconnect') {
-        detail.append(node('h3', `确认断开${name}的连接？`), node('p', campus
-          ? '将清除教务网、研究生系统、课堂视频和云盘共用的 jAccount 会话。下载文件和本地缓存会保留。'
-          : '将移除此服务的凭据。已下载的文件和本地缓存会保留。'));
-        actions(button('cancel','取消'),button('disconnect','确认断开','primary'));
+        detail.append(node('h3', m.disconnectTitle(name)), node('p', campus ? m.disconnectCampus : m.disconnectOther));
+        actions(button('cancel', m.cancel), button('disconnect', m.confirmDisconnect, 'primary'));
         return;
       }
       if(selected==='mail' && configured && mode==='view'){
-        detail.append(node('p','收件箱按需同步，每次最多更新最近 300 个 UID 的标题和可用预览。缓存只保留在当前进程中。','hint'));
-        const controls=[button('verify','验证连接'),button('sync','同步收件箱','primary')];
-        if(!managed)controls.unshift(button('remove','断开连接','danger'),button('edit','更换授权'));
-        else detail.append(node('p','此账号由服务器环境变量管理。'));
+        detail.append(node('p', m.mailSyncHint, 'hint'));
+        const controls=[button('verify', m.verifyBtn), button('sync', m.syncBtn, 'primary')];
+        if(!managed)controls.unshift(button('remove', m.removeBtn, 'danger'), button('edit', m.editBtn));
+        else detail.append(node('p', m.envManaged));
         actions(...controls);return;
       }
       if (managed) {
-        detail.append(node('p', '此服务由运行 dsh 的环境变量托管。如需更换或移除凭据，请在该环境中修改配置。', 'hint'));
-        if (!campus && configured) actions(button('verify', '验证连接', 'primary'));
+        detail.append(node('p', m.envManagedFull, 'hint'));
+        if (!campus && configured) actions(button('verify', m.verifyBtn, 'primary'));
         return;
       }
       if (campus && !state.desktop && !configured) {
-        detail.append(node('p','当前 dsh 运行环境没有图形桌面。请在你的电脑上启动 dsh web，进入「设置 → 交大账号」登录。','hint'));
+        detail.append(node('p', m.noDesktop, 'hint'));
         return;
       }
       if (configured && mode === 'view' && !grant) {
-        if (!campus) detail.append(node('p','已保存此服务的凭据。验证连接可以检查授权是否仍然有效。','hint'));
-        else detail.append(node('p','如需切换 jAccount，请先断开连接。','hint'));
-        const buttons = campus ? (state.desktop ? [button('start', '重新验证', 'primary')] : []) : [button('verify', '验证连接', 'primary'), button('edit', '更换授权')];
-        actions(...buttons, button('remove', '断开连接', 'danger'));
+        if (!campus) detail.append(node('p', m.savedHint, 'hint'));
+        else detail.append(node('p', m.switchHint, 'hint'));
+        const buttons = campus ? (state.desktop ? [button('start', m.reverify, 'primary')] : []) : [button('verify', m.verifyBtn, 'primary'), button('edit', m.editBtn)];
+        actions(...buttons, button('remove', m.removeBtn, 'danger'));
         return;
       }
       renderEditor();
@@ -394,15 +614,16 @@
       busy = true;
       clearMessages();
       clearInputs();
+      const m = tr();
       $('notice').classList.add('pending');
-      $('notice').textContent = body.action === 'status' ? '正在读取账号状态…' : body.action==='start' && body.service==='campus' ? '正在打开交大统一身份认证…' : '正在处理，请稍候…';
+      $('notice').textContent = body.action === 'status' ? m.pendingStatus : body.action==='start' && body.service==='campus' ? m.pendingCampus : m.pendingWork;
       const controls = document.querySelectorAll('button:enabled, input:enabled, select:enabled');
       for (const control of controls) control.disabled = true;
       try {
         const response = await post(body);
         const result = await response.json();
         if (!response.ok || result.ok !== true) {
-          $('error').textContent = result.message || '操作未完成，请重试。';
+          $('error').textContent = result.message || m.opFailed;
           return;
         }
         if (body.action === 'start') {
@@ -419,11 +640,11 @@
         if (next !== undefined) selected = next;
         state = result;
         render();
-        const messages = { connect: '已连接。', verify: '连接验证通过。', disconnect: '已断开连接。', cancel: '已取消授权。' };
+        const messages = { connect: m.doneConnect, verify: m.doneVerify, disconnect: m.doneDisconnect, cancel: m.doneCancel };
         $('notice').textContent = next ? '' : result.message || messages[body.action] || '';
         if (body.action !== 'status') focusService(selected || body.service);
       } catch {
-        $('error').textContent = '无法读取服务器响应。请检查 dsh 登录状态和网络连接，然后重试。';
+        $('error').textContent = m.netError;
       } finally {
         if ($('error').textContent) {
           $('notice').textContent = '';
@@ -449,7 +670,7 @@
       try{
         const response=await post({action:'connect',service:'campus',flow:current.flow});const data=await response.json();
         if(current!==grant || busy)return;
-        if(!data.ok)throw Error(data.message||'登录中断，请重试。');
+        if(!data.ok)throw Error(data.message || tr().loginInterrupted);
         if(data.waiting){loginTimer=setTimeout(()=>checkWindow(current),900);return;}
         reset();state=data;render();$('notice').textContent=data.message;window.focus();focusService('campus');
       }catch(e){if(current===grant){reset();render();$('error').textContent=e.message;}}
@@ -472,11 +693,12 @@
       focusService(key);
     }
     function readField(id) {
+      const m = tr();
       const input = $(id);
       const value = id === 'password' ? input.value : input.value.trim();
-      if (!value) input.setCustomValidity('请填写此项。');
-      else if (id === 'user' && !/^[a-z0-9_+%.-]+@sjtu\.edu\.cn$/i.test(value)) input.setCustomValidity('请输入完整的 @sjtu.edu.cn 邮箱地址。');
-      else if (id === 'token' && /\s/.test(value)) input.setCustomValidity('请仅粘贴完整的令牌或密钥。');
+      if (!value) input.setCustomValidity(m.requiredField);
+      else if (id === 'user' && !/^[a-z0-9_+%.-]+@sjtu\.edu\.cn$/i.test(value)) input.setCustomValidity(m.invalidMail);
+      else if (id === 'token' && /\s/.test(value)) input.setCustomValidity(m.invalidToken);
       return input.reportValidity() ? value : '';
     }
     detail.addEventListener('click', event => {

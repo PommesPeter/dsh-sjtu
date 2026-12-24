@@ -3,20 +3,32 @@ window.__ModuleLoader__.load({
   id: 'dsh-sjtu',
   factory: (require) => ({
     apply(ctx) {
-      const frameProps = {
-        src: new URL('./api/sjtu/accounts', document.baseURI).href,
-        title: '交大账号管理',
-        referrerPolicy: 'no-referrer',
+      const isZh = () => {
+        const raw =
+          ctx.get?.('locale')?.getLocale?.().active ||
+          document.documentElement.lang ||
+          navigator.language ||
+          'en';
+        return /^zh\b/i.test(raw);
       };
+      const t = (zh, en) => (isZh() ? zh : en);
+
+      const frameProps = () => ({
+        src: new URL('./api/sjtu/accounts', document.baseURI).href,
+        title: t('交大账号管理', 'SJTU Accounts'),
+        referrerPolicy: 'no-referrer',
+      });
       ctx.inject(['slots'], (scope) => {
         const h = require('react').createElement;
         const id = 'sjtu-accounts';
         scope.slots.inject('settings.section', () =>
-          scope.slots.register({ name: 'settings.section', id, order: 12, label: () => '交大账号' }, () =>
-            h('iframe', {
-              ...frameProps,
-              style: { display: 'block', border: 0, width: '100%', height: '120px' },
-            }),
+          scope.slots.register(
+            { name: 'settings.section', id, order: 12, label: () => t('交大账号', 'SJTU Accounts') },
+            () =>
+              h('iframe', {
+                ...frameProps(),
+                style: { display: 'block', border: 0, width: '100%', height: '120px' },
+              }),
           ),
         );
         scope.slots.inject('settings.section.icon', () =>
@@ -72,32 +84,35 @@ window.__ModuleLoader__.load({
         const panel = document.createElement('dialog');
         dialog = panel;
         panel.className = 'sjtu-dialog';
-        panel.setAttribute('aria-label', '上海交大校园服务');
+        panel.setAttribute('aria-label', t('上海交大校园服务', 'SJTU Campus Services'));
         const exit = document.createElement('button');
         exit.className = 'dismiss';
         exit.type = 'button';
-        exit.setAttribute('aria-label', '关闭');
+        exit.setAttribute('aria-label', t('关闭', 'Close'));
         exit.innerHTML =
           '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 3 10 10M3 13 13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
         exit.onclick = () => panel.close();
         function showAccounts() {
-          panel.setAttribute('aria-label', '交大账号管理');
+          panel.setAttribute('aria-label', t('交大账号管理', 'SJTU Accounts'));
           const body = document.createElement('div');
           body.className = 'account-body';
-          const frame = Object.assign(document.createElement('iframe'), frameProps);
+          const frame = Object.assign(document.createElement('iframe'), frameProps());
           frame.dataset.sjtuDialog = '';
           body.append(exit, frame);
           panel.replaceChildren(body);
           panel.scrollTop = 0;
         }
-        if (result.text === '打开交大账号管理') showAccounts();
+        if (result.text === '打开交大账号管理' || result.text === 'Open SJTU Accounts') showAccounts();
         else {
           const header = document.createElement('header');
           const title = document.createElement('strong');
-          title.textContent = result.kind === 'error' ? '操作未完成' : '校园服务';
+          title.textContent =
+            result.kind === 'error'
+              ? t('操作未完成', 'Action Failed')
+              : t('校园服务', 'Campus Services');
           const accounts = document.createElement('button');
           accounts.type = 'button';
-          accounts.textContent = '交大账号';
+          accounts.textContent = t('交大账号', 'SJTU Accounts');
           accounts.onclick = showAccounts;
           header.append(title, accounts, exit);
           const body = document.createElement('div');
@@ -107,7 +122,7 @@ window.__ModuleLoader__.load({
             const url = URL.parse(text);
             if (url?.origin === 'https://jwc.sjtu.edu.cn' && !url.username && !url.password) {
               const a = document.createElement('a');
-              a.textContent = '查看教务处原文 ↗';
+              a.textContent = t('查看教务处原文 ↗', 'Open JWC Notice ↗');
               a.href = url.href;
               a.target = '_blank';
               a.rel = 'noopener noreferrer';

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { publicEncrypt, constants } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { accountManager } from '../accounts.mjs';
 import { apply } from '../index.mjs';
 
@@ -127,4 +129,154 @@ test('disconnect cancels an unfinished verification so its credentials cannot ap
   finish.resolve();
   assert.equal((await binding).ok, false);
   assert.equal(m.config().status().configured.jcourse, false);
+});
+
+test('accounts.html inline script boots cleanly, fetches status, and switches lang live', async () => {
+  const html = readFileSync(new URL('../accounts.html', import.meta.url), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+  const makeEl = (tag = 'div') => {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      textContent: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      children: [],
+      dataset: {},
+      style: { setProperty() {} },
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k),
+      hasAttribute: (k) => attrs.has(k),
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      after() {},
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      scrollIntoView() {},
+      focus() {},
+      getBoundingClientRect: () => ({ height: 120 }),
+    };
+    return el;
+  };
+
+  const elements = new Map();
+  for (const id of [
+    'heading',
+    'back-label',
+    'refresh',
+    'subtitle-text',
+    'services',
+    'editor',
+    'detail',
+    'notice',
+    'error',
+    'load',
+    'count',
+    'storage',
+    'storage-title',
+    'storage-info',
+    'privacy-note',
+  ]) {
+    elements.set(id, makeEl());
+  }
+
+  const hostRoot = { lang: 'zh-CN' };
+  const observers = [];
+  let fetchCount = 0;
+  const statusPayload = {
+    ok: true,
+    storage: 'keyring',
+    desktop: true,
+    services: {
+      canvas: { configured: true, managed: false },
+      jcourse: { configured: false, managed: false },
+      shuiyuan: { configured: false, managed: false },
+      mail: { configured: false, managed: false },
+      campus: { configured: true, managed: false },
+    },
+  };
+
+  const sandbox = {
+    document: {
+      documentElement: { lang: 'zh-CN', style: { setProperty() {} }, classList: makeEl().classList },
+      body: makeEl('body'),
+      title: '',
+      getElementById: (id) => elements.get(id),
+      createElement: (tag) => makeEl(tag),
+      createElementNS: (_ns, tag) => makeEl(tag),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    window: {
+      frameElement: {
+        ownerDocument: { body: makeEl('body'), documentElement: hostRoot },
+        hasAttribute: () => false,
+        style: {},
+      },
+      addEventListener() {},
+      focus() {},
+    },
+    navigator: { language: 'zh-CN' },
+    parent: {
+      getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'sans-serif' }),
+      document: { dispatchEvent() {} },
+      KeyboardEvent: class {},
+    },
+    MutationObserver: class {
+      constructor(cb) {
+        this.cb = cb;
+        observers.push(this);
+      }
+      observe(target, opts) {
+        this.target = target;
+        this.opts = opts;
+      }
+      disconnect() {}
+    },
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout,
+    clearTimeout,
+    URL,
+    fetch: async () => {
+      fetchCount++;
+      return { ok: true, json: async () => statusPayload };
+    },
+  };
+  sandbox.addEventListener = sandbox.window.addEventListener;
+
+  vm.runInNewContext(script, sandbox, { filename: 'accounts.html' });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(fetchCount, 1);
+  assert.equal(elements.get('load').hidden, true);
+  assert.equal(elements.get('services').children.length, 5);
+  assert.equal(elements.get('count').textContent, '已连接 2 / 5');
+  assert.equal(elements.get('heading').textContent, '交大账号');
+
+  // Simulate live DSH language switch from zh -> en.
+  hostRoot.lang = 'en';
+  for (const obs of observers) {
+    if (obs.target === hostRoot) obs.cb();
+  }
+  assert.equal(elements.get('heading').textContent, 'SJTU Accounts');
+  assert.equal(elements.get('count').textContent, '2 / 5 connected');
+  assert.equal(elements.get('services').children.length, 5);
 });

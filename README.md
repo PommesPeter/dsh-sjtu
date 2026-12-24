@@ -21,10 +21,10 @@ dsh --version
 
 ### 方式 A：从安装包安装（推荐）
 
-下载 `dsh-sjtu-1.7.2.tgz`，进入文件所在目录，直接安装，无需先解压：
+下载 `dsh-sjtu-1.7.3.tgz`，进入文件所在目录，直接安装，无需先解压：
 
 ```sh
-dsh plugin --profile web add ./dsh-sjtu-1.7.2.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -37,7 +37,7 @@ dsh web
 npm ci
 npm test
 npm pack
-dsh plugin --profile web add ./dsh-sjtu-1.7.2.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
 dsh web
 ```
 

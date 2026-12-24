@@ -9,7 +9,7 @@ The plugin provides **Settings → SJTU Accounts**, the `/sjtu` slash command, a
 Install from a packed `.tgz` archive (Node.js 24.23+, `@deepseek-ai/dsh@0.3.0-rc.4+`):
 
 ```sh
-dsh plugin --profile web add ./dsh-sjtu-1.7.2.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```

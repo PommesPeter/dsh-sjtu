@@ -43,6 +43,37 @@ test('credentials use OS-held key; tampered vault is rejected; status contains n
   assert(!key);
 });
 
+test('vault caches OS master key in memory across repeated reads and updates, and clears on clear()', async (t) => {
+  const dir = await temporary(t);
+  let key;
+  let reads = 0;
+  let writes = 0;
+  const store = vault(dir, () => ({
+    getPassword: () => {
+      reads++;
+      return key;
+    },
+    setPassword: (v) => {
+      writes++;
+      key = v;
+    },
+    deletePassword: () => {
+      key = null;
+    },
+  }));
+  store.update({ A: '1' });
+  store.update({ B: '2' });
+  assert.deepEqual(store.read(), { A: '1', B: '2' });
+  assert.deepEqual(store.read(), { A: '1', B: '2' });
+  assert.equal(reads, 1);
+  assert.equal(writes, 1);
+  store.clear();
+  assert.equal(key, null);
+  store.update({ C: '3' });
+  assert.equal(reads, 2);
+  assert.equal(writes, 2);
+});
+
 test('campus bindings respect domain, path, secure, redirects and cancellation', async (t) => {
   const jar = browserJar([
     { domain: 'i.sjtu.edu.cn', name: 'student', value: 'one', path: '/jw', secure: true, httpOnly: true },

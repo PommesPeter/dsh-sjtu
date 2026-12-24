@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import tools from '../services/teaching.mjs';
+import { createClassroomCache } from '../services/teaching-classroom.mjs';
 
 const semester = '2025-2026-2';
 const grid = (...items) => ({ items, totalResult: items.length, totalPage: 1 });
@@ -422,4 +423,69 @@ test('transcript export checks every id, deduplicates and reports each outcome',
   assert.equal(files.length, 1);
   assert.doesNotMatch(files[0].path, /[/:]/);
   assert.match(files[0].text, /开头[\s\S]*起始[\s\S]*后段/);
+});
+
+test('classroomCache reuses login, courses, videos and transcripts across paginated calls and clears cleanly', async () => {
+  const cache = createClassroomCache();
+  let meCalls = 0;
+  let termCalls = 0;
+  let curriculumCalls = 0;
+  let vodCalls = 0;
+  let videoListCalls = 0;
+  let transcriptCalls = 0;
+  const io = {
+    signal: new AbortController().signal,
+    classroomCache: cache,
+    account: () => 'campus-user-1',
+    fail(message) {
+      throw new Error(message);
+    },
+    async campus(url) {
+      const p = new URL(url).pathname;
+      if (p.endsWith('/authority/me')) {
+        meCalls++;
+        return Response.json(identity);
+      }
+      if (p.endsWith('/v1/list/termYear')) {
+        termCalls++;
+        return Response.json({ result: current });
+      }
+      if (p.endsWith('/v1/myself/curriculum')) {
+        curriculumCalls++;
+        return Response.json(videoPage([classroom]));
+      }
+      if (p.endsWith('/v1/group_subject_vod_list/t-1')) {
+        vodCalls++;
+        return Response.json(emptyPage);
+      }
+      if (p.endsWith('/v1/subject_vod_list_new')) {
+        videoListCalls++;
+        return Response.json(videoPage([recording]));
+      }
+      if (p.includes('/v1/course/ai/translate/')) {
+        transcriptCalls++;
+        return Response.json(transcript);
+      }
+      throw new Error(`Unexpected path: ${p}`);
+    },
+  };
+  const run = (key, args = {}) => tools.find((t) => t.name === 'sjtu_' + key).run(args, io);
+  await run('classroom_courses', { query: 'cs' });
+  await run('classroom_courses', { query: '测试' });
+  await run('classroom_videos', { courseId: 3 });
+  await run('classroom_videos', { courseId: 3 });
+  const t1 = await run('classroom_transcript', { videoId: 11, startSeconds: 0, endSeconds: 300, limit: 8 });
+  await run('classroom_transcript', { videoId: 11, startSeconds: 0, endSeconds: 300, offset: t1.nextOffset });
+  await run('classroom_transcript', { videoId: 11, startSeconds: t1.nextStartSeconds });
+  assert.equal(meCalls, 1);
+  assert.equal(termCalls, 1);
+  assert.equal(curriculumCalls, 1);
+  assert.equal(vodCalls, 1);
+  assert.equal(videoListCalls, 1);
+  assert.equal(transcriptCalls, 1);
+
+  cache.clear();
+  await run('classroom_videos', { courseId: 3 });
+  assert.equal(meCalls, 2);
+  assert.equal(videoListCalls, 2);
 });

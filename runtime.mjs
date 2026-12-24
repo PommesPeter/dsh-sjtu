@@ -36,7 +36,9 @@ export function serverVault(key, dir = home) {
 
 export function vault(dir = home, entry = keyring) {
   const file = join(dir, 'accounts.bin');
+  let cachedKey;
   function key(create) {
+    if (cachedKey) return cachedKey;
     try {
       const store = entry();
       let value = store.getPassword();
@@ -45,7 +47,8 @@ export function vault(dir = home, entry = keyring) {
         store.setPassword(value);
       }
       if (!value) fail('找不到钥匙串密钥，请重新登录。');
-      return Buffer.from(value, 'base64');
+      cachedKey = Buffer.from(value, 'base64');
+      return cachedKey;
     } catch {
       fail('系统钥匙串不可用或已锁定，请解锁后重试。');
     }
@@ -59,6 +62,7 @@ export function vault(dir = home, entry = keyring) {
       decipher.setAuthTag(data.subarray(12, 28));
       return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString());
     } catch {
+      cachedKey = undefined;
       fail('凭据文件损坏或密钥不匹配，无法读取。');
     }
   }
@@ -78,6 +82,7 @@ export function vault(dir = home, entry = keyring) {
     }
   }
   function clear() {
+    cachedKey = undefined;
     if (!existsSync(file)) return;
     rmSync(file);
     entry().deletePassword();

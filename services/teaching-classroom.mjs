@@ -11,6 +11,44 @@ const remoteId = z.coerce.number().int().positive();
 const paging = { offset: z.int().nonnegative().default(0), limit: z.int().min(1).max(100).default(30) };
 const order = { 'page.orders[0].asc': 'false', 'page.orders[0].field': 'courBeginTime' };
 
+const LOGIN_TTL_MS = 60_000;
+const COURSES_TTL_MS = 300_000;
+const VIDEOS_TTL_MS = 120_000;
+const TRANSCRIPT_TTL_MS = 300_000;
+const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
+const MAX_TRANSCRIPT_ENTRIES = 8;
+
+function emptyClassroomState(accountId) {
+  return {
+    accountId,
+    verifiedUntil: 0,
+    courses: null,
+    coursesInflight: null,
+    videos: new Map(),
+    videosInflight: new Map(),
+    transcripts: new Map(),
+    transcriptsInflight: new Map(),
+  };
+}
+
+export function createClassroomCache() {
+  let state = emptyClassroomState(null);
+  return {
+    scope(io) {
+      const accountId = io.account?.('campus') ?? '__default__';
+      if (state.accountId !== accountId) state = emptyClassroomState(accountId);
+      return state;
+    },
+    clear() {
+      state = emptyClassroomState(null);
+    },
+  };
+}
+
+function cacheState(io) {
+  return io.classroomCache ? io.classroomCache.scope(io) : null;
+}
+
 function parse(io, schema, data) {
   const result = schema.safeParse(data);
   if (!result.success) io.fail(formatError);
@@ -25,13 +63,24 @@ async function request(io, path) {
     if (
       [301, 302, 303, 307, 308, 401, 403].includes(response.status) ||
       (path === '/authority/me' && response.status === 500)
-    )
+    ) {
+      const state = cacheState(io);
+      if (state) state.verifiedUntil = 0;
       io.fail(loginError);
+    }
     io.fail('交大视频请求失败，请稍后再试。');
   }
-  const payload = await response.json().catch(() => io.fail(loginError));
+  const payload = await response.json().catch(() => {
+    const state = cacheState(io);
+    if (state) state.verifiedUntil = 0;
+    io.fail(loginError);
+  });
   if (!payload || typeof payload !== 'object') io.fail(formatError);
-  if ([401, 403].includes(payload.status) || String(payload.code) === '-1') io.fail(loginError);
+  if ([401, 403].includes(payload.status) || String(payload.code) === '-1') {
+    const state = cacheState(io);
+    if (state) state.verifiedUntil = 0;
+    io.fail(loginError);
+  }
   // The transcript endpoint signals a missing transcript with dataOk:false and data:null.
   if (
     path.startsWith('/v1/course/ai/translate/') &&
@@ -51,39 +100,77 @@ async function request(io, path) {
   return payload;
 }
 
-export async function checkLogin(io) {
+export async function checkLogin(io, { force = false } = {}) {
+  const state = cacheState(io);
+  if (!force && state && Date.now() < state.verifiedUntil) return;
   const identity = await request(io, '/authority/me');
-  if (String(identity.code) !== '0' || !identity.result?.user) io.fail(loginError);
+  if (String(identity.code) !== '0' || !identity.result?.user) {
+    if (state) state.verifiedUntil = 0;
+    io.fail(loginError);
+  }
+  if (state) state.verifiedUntil = Date.now() + LOGIN_TTL_MS;
 }
 
-async function allPages(io, path, filters) {
-  const records = [];
-  for (let page = 1; ; page++) {
+function validatePageData(io, payload, page) {
+  const data = payload.result ?? payload.data;
+  // A successful empty response can have records:null. Reject partial and inconsistent pages.
+  if (
+    page === 1 &&
+    payload.ok === true &&
+    payload.dataOk === true &&
+    data?.records === null &&
+    data.rowCount === 0 &&
+    data.pageCount === 0
+  )
+    return { empty: true, records: [], pageCount: 0 };
+  if (
+    !Array.isArray(data?.records) ||
+    (data.pageCount !== undefined && (!Number.isSafeInteger(data.pageCount) || data.pageCount < 0))
+  )
+    io.fail(formatError);
+  return { empty: false, records: data.records, pageCount: data.pageCount };
+}
+
+async function allPages(io, path, filters, { parallel = false } = {}) {
+  const fetchPage = async (page) => {
     const query = new URLSearchParams({
       ...filters,
       'page.pageIndex': String(page),
       'page.pageSize': '1000',
     });
     const payload = await request(io, `/v1/${path}?${query}`);
-    const data = payload.result ?? payload.data;
-    // A successful empty response can have records:null. Reject partial and inconsistent pages.
-    if (
-      page === 1 &&
-      payload.ok === true &&
-      payload.dataOk === true &&
-      data?.records === null &&
-      data.rowCount === 0 &&
-      data.pageCount === 0
-    )
-      return [];
-    if (
-      !Array.isArray(data?.records) ||
-      (data.pageCount !== undefined && (!Number.isSafeInteger(data.pageCount) || data.pageCount < 0))
-    )
-      io.fail(formatError);
-    records.push(...data.records);
-    if (data.pageCount === undefined ? data.records.length < 1000 : page >= data.pageCount) return records;
-    if (!data.records.length) io.fail(formatError);
+    return validatePageData(io, payload, page);
+  };
+  const first = await fetchPage(1);
+  if (first.empty) return [];
+  if (first.pageCount === undefined ? first.records.length < 1000 : 1 >= first.pageCount) {
+    return [...first.records];
+  }
+  if (!first.records.length) io.fail(formatError);
+  if (parallel && first.pageCount !== undefined && first.pageCount > 1) {
+    const pages = new Array(first.pageCount - 1);
+    const totalRemaining = first.pageCount - 1;
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= totalRemaining) return;
+        const pageNum = index + 2;
+        const res = await fetchPage(pageNum);
+        if (!res.records.length) io.fail(formatError);
+        pages[index] = res.records;
+      }
+    };
+    const concurrency = Math.min(4, totalRemaining);
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return [...first.records, ...pages.flat()];
+  }
+  const records = [...first.records];
+  for (let page = 2; ; page++) {
+    const res = await fetchPage(page);
+    records.push(...res.records);
+    if (res.pageCount === undefined ? res.records.length < 1000 : page >= res.pageCount) return records;
+    if (!res.records.length) io.fail(formatError);
   }
 }
 
@@ -102,40 +189,98 @@ const videoSchema = z.object({
 });
 
 async function courses(io) {
-  await checkLogin(io);
-  const payload = await request(io, '/v1/list/termYear');
-  const terms = parse(
-    io,
-    z.array(termSchema),
-    Array.isArray(payload) ? payload : (payload.result ?? payload.data),
-  );
-  const term = terms.find((t) => t.currentTerm) ?? terms.at(-1);
-  if (!term) return [];
-  const records = await allPages(io, 'myself/curriculum', {
-    acteId: String(term.id),
-    courBeginTime: '',
-    courEndTime: '',
-  });
-  // The on-demand list also contains previous terms and same-name sections.
-  for (const row of await allPages(io, 'group_subject_vod_list/t-1', order)) {
-    if (parse(io, remoteId, row?.acteId) === term.id) records.push(row);
+  const state = cacheState(io);
+  if (state) {
+    if (state.courses && Date.now() < state.courses.expiresAt) return [...state.courses.value];
+    if (state.coursesInflight) return [...(await state.coursesInflight)];
   }
-  const byId = new Map();
-  for (const { teclId, subjCode, subjName } of parse(io, z.array(courseSchema), records)) {
-    if (teclId) byId.set(teclId, { id: teclId, code: subjCode ?? '', name: subjName });
+  const load = (async () => {
+    await checkLogin(io);
+    const payload = await request(io, '/v1/list/termYear');
+    const terms = parse(
+      io,
+      z.array(termSchema),
+      Array.isArray(payload) ? payload : (payload.result ?? payload.data),
+    );
+    const term = terms.find((t) => t.currentTerm) ?? terms.at(-1);
+    if (!term) return [];
+    let records;
+    let vodRows;
+    if (state) {
+      [records, vodRows] = await Promise.all([
+        allPages(
+          io,
+          'myself/curriculum',
+          { acteId: String(term.id), courBeginTime: '', courEndTime: '' },
+          { parallel: true },
+        ),
+        allPages(io, 'group_subject_vod_list/t-1', order, { parallel: true }),
+      ]);
+    } else {
+      records = await allPages(io, 'myself/curriculum', {
+        acteId: String(term.id),
+        courBeginTime: '',
+        courEndTime: '',
+      });
+      vodRows = await allPages(io, 'group_subject_vod_list/t-1', order);
+    }
+    // The on-demand list also contains previous terms and same-name sections.
+    for (const row of vodRows) {
+      if (parse(io, remoteId, row?.acteId) === term.id) records.push(row);
+    }
+    const byId = new Map();
+    for (const { teclId, subjCode, subjName } of parse(io, z.array(courseSchema), records)) {
+      if (teclId) byId.set(teclId, { id: teclId, code: subjCode ?? '', name: subjName });
+    }
+    const list = [...byId.values()];
+    if (state && io.classroomCache && state === cacheState(io)) {
+      state.courses = { value: list, expiresAt: Date.now() + COURSES_TTL_MS };
+    }
+    return list;
+  })();
+  if (state) {
+    state.coursesInflight = load;
+    load.finally(() => {
+      if (state.coursesInflight === load) state.coursesInflight = null;
+    });
   }
-  return [...byId.values()];
+  return [...(await load)];
 }
 
 async function videos(io, courseId) {
-  const records = await allPages(io, 'subject_vod_list_new', { teclIds: String(courseId), ...order });
-  return parse(io, z.array(videoSchema), records).map((row) => ({
-    id: row.id,
-    start: row.courBeginTime,
-    end: row.courEndTime,
-    room: row.clroName ?? '',
-    period: String(row.letiNumber ?? ''),
-  }));
+  const state = cacheState(io);
+  if (state) {
+    const cached = state.videos.get(courseId);
+    if (cached && Date.now() < cached.expiresAt) return [...cached.value];
+    const inflight = state.videosInflight.get(courseId);
+    if (inflight) return [...(await inflight)];
+  }
+  const load = (async () => {
+    const records = await allPages(
+      io,
+      'subject_vod_list_new',
+      { teclIds: String(courseId), ...order },
+      { parallel: Boolean(state) },
+    );
+    const list = parse(io, z.array(videoSchema), records).map((row) => ({
+      id: row.id,
+      start: row.courBeginTime,
+      end: row.courEndTime,
+      room: row.clroName ?? '',
+      period: String(row.letiNumber ?? ''),
+    }));
+    if (state && io.classroomCache && state === cacheState(io)) {
+      state.videos.set(courseId, { value: list, expiresAt: Date.now() + VIDEOS_TTL_MS });
+    }
+    return list;
+  })();
+  if (state) {
+    state.videosInflight.set(courseId, load);
+    load.finally(() => {
+      if (state.videosInflight.get(courseId) === load) state.videosInflight.delete(courseId);
+    });
+  }
+  return [...(await load)];
 }
 
 function page(items, offset, limit) {
@@ -235,12 +380,48 @@ const segment = z
   .object({ bg: z.number().nonnegative(), ed: z.number().nonnegative(), res: z.string() })
   .refine((row) => row.ed >= row.bg);
 async function transcript(io, videoId) {
-  const payload = await request(io, `/v1/course/ai/translate/${videoId}?useOriginal=true`);
-  const data = payload.result ?? payload.data;
-  if (data === null && payload.code === null && payload.ok === true && payload.status === 200) return [];
-  return parse(io, z.array(segment), data?.afterAssemblyList)
-    .filter((row) => row.res.trim())
-    .sort((a, b) => a.bg - b.bg);
+  const state = cacheState(io);
+  if (state) {
+    const cached = state.transcripts.get(videoId);
+    if (cached && Date.now() < cached.expiresAt) {
+      // Refresh LRU position.
+      state.transcripts.delete(videoId);
+      state.transcripts.set(videoId, cached);
+      return cached.rows;
+    }
+    if (cached) state.transcripts.delete(videoId);
+    const inflight = state.transcriptsInflight.get(videoId);
+    if (inflight) return inflight;
+  }
+  const load = (async () => {
+    const payload = await request(io, `/v1/course/ai/translate/${videoId}?useOriginal=true`);
+    const data = payload.result ?? payload.data;
+    if (data === null && payload.code === null && payload.ok === true && payload.status === 200) return [];
+    const rows = parse(io, z.array(segment), data?.afterAssemblyList)
+      .filter((row) => row.res.trim())
+      .sort((a, b) => a.bg - b.bg);
+    if (
+      state &&
+      io.classroomCache &&
+      state === cacheState(io) &&
+      rows.length > 0 &&
+      Buffer.byteLength(JSON.stringify(rows), 'utf8') <= MAX_TRANSCRIPT_BYTES
+    ) {
+      state.transcripts.delete(videoId);
+      state.transcripts.set(videoId, { rows, expiresAt: Date.now() + TRANSCRIPT_TTL_MS });
+      while (state.transcripts.size > MAX_TRANSCRIPT_ENTRIES) {
+        state.transcripts.delete(state.transcripts.keys().next().value);
+      }
+    }
+    return rows;
+  })();
+  if (state) {
+    state.transcriptsInflight.set(videoId, load);
+    load.finally(() => {
+      if (state.transcriptsInflight.get(videoId) === load) state.transcriptsInflight.delete(videoId);
+    });
+  }
+  return load;
 }
 
 function timestamp(ms) {

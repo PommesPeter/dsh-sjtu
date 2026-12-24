@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { discourseGrant, verifyAccess } from './auth.mjs';
 import { startCampus, campusAccess } from './campus.mjs';
 import mailTools, { createMailCache } from './services/mail.mjs';
+import { createClassroomCache } from './services/teaching-classroom.mjs';
 import { groups, settings, vault, serverVault, fail, ServiceError } from './runtime.mjs';
 
 export const accountPath = '/api/sjtu/accounts';
@@ -86,6 +87,7 @@ export function accountManager(env = process.env) {
   const pending = new Map();
   const active = new Map();
   const mailCache = createMailCache();
+  const classroomCache = createClassroomCache();
   const config = () => {
     const base = settings(store, env);
     return { ...base, campus: access.bind(base) };
@@ -120,7 +122,10 @@ export function accountManager(env = process.env) {
     if (action === 'disconnect') {
       active.get(key)?.abort();
       if (key === 'mail') mailCache.clear();
-      if (key === 'campus') access.invalidate();
+      if (key === 'campus') {
+        classroomCache.clear();
+        access.invalidate();
+      }
       await release(key);
       if (fields.some((k) => store.read()[k]))
         store.update(Object.fromEntries(fields.map((k) => [k, undefined])));
@@ -176,6 +181,7 @@ export function accountManager(env = process.env) {
             .then((fields) => {
               signal.throwIfAborted();
               store.update(fields);
+              classroomCache.clear();
               access.invalidate();
             })
             .catch((error) => {
@@ -222,11 +228,6 @@ export function accountManager(env = process.env) {
   }
   async function handle(request) {
     const error = (message, status) => Response.json({ ok: false, message }, { status, headers });
-    if (env.SJTU_DELA_MODE === 'bridge')
-      return new Response('Dela 桥接模式：请在 Dela 桌面客户端管理授权。', {
-        status: 409,
-        headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' },
-      });
     if (request.method === 'GET') {
       const page = readFileSync(new URL('./accounts.html', import.meta.url), 'utf8');
       const nonce = randomUUID();
@@ -270,7 +271,8 @@ export function accountManager(env = process.env) {
     await Promise.all([...pending.keys()].map(release));
     access.invalidate();
     mailCache.clear();
+    classroomCache.clear();
     if (storage === 'memory') store.clear();
   }
-  return { config, handle, dispose, mailCache };
+  return { config, handle, dispose, mailCache, classroomCache };
 }

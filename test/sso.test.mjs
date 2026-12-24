@@ -170,3 +170,116 @@ test('desktop post-login binding persists school refresh cookies, rejects incomp
   assert.deepEqual(reopened.read(), { CANVAS_TOKEN: 'canvas-fixture' });
   assert.throws(() => serverVault(undefined, dir));
 });
+
+test('classroom session renews via pure HTTP Canvas LTI without launching Chromium', async (t) => {
+  const dir = await temp(t);
+  const key = randomBytes(32).toString('base64');
+  const disk = serverVault(key, dir);
+  disk.update({ CAMPUS_JAR: snapshot(), CANVAS_TOKEN: 'canvas-lti-token' });
+  const launchMock = t.mock.method(chromium, 'launch', async () => {
+    throw new Error('Chromium should not launch when Canvas HTTP LTI succeeds');
+  });
+  let jwtSeen;
+  let sessionCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const u = new URL(url);
+    if (u.origin === 'https://oc.sjtu.edu.cn') {
+      if (u.pathname === '/api/v1/courses') {
+        assert.equal(new Headers(opts.headers).get('Authorization'), 'Bearer canvas-lti-token');
+        return Response.json([{ id: 42 }]);
+      }
+      if (u.pathname === '/api/v1/courses/42/tabs') {
+        return Response.json([{ label: '课堂视频', html_url: 'https://oc.sjtu.edu.cn/courses/42/external_tools/9' }]);
+      }
+      if (u.pathname === '/login/session_token') {
+        sessionCalls++;
+        return Response.json({ session_url: 'https://oc.sjtu.edu.cn/lti/start' });
+      }
+      if (u.pathname === '/lti/start') {
+        return new Response(
+          '<form id="tool_form" method="post" action="https://v.sjtu.edu.cn/lti/callback"><input name="ticket" value="ok"></form>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+    }
+    if (u.origin === 'https://v.sjtu.edu.cn') {
+      if (u.pathname === '/lti/callback') {
+        assert.equal(opts.method, 'POST');
+        assert.equal(opts.body, 'ticket=ok');
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://v.sjtu.edu.cn/jy-application-resourcemanage-ui/#/?jwt_token=mock-jwt' },
+        });
+      }
+      if (u.pathname === '/jy-application-resourcemanage/authority/me') {
+        const hdrs = new Headers(opts.headers);
+        if (hdrs.get('jwt-token') === 'mock-jwt') {
+          jwtSeen = 'mock-jwt';
+          return Response.json(
+            { code: '0', result: { user: { userName: 'student' } } },
+            { headers: { 'set-cookie': 'v_sess=active; Secure; HttpOnly; Path=/' } },
+          );
+        }
+        if (hdrs.get('Cookie')?.includes('v_sess=active')) {
+          return Response.json({ code: '0', result: { user: { userName: 'student' } } });
+        }
+        return Response.json({ code: -1 }, { status: 500 });
+      }
+    }
+    throw new Error(`Unexpected fetch: ${u.href}`);
+  });
+  const access = campusAccess(disk);
+  const config = settings(disk, {});
+  const io = createIO(signal(), { ...config, campus: access.bind(config) }, dir);
+  await verifyCampus('classroom', io);
+  assert.equal(jwtSeen, 'mock-jwt');
+  assert.equal(launchMock.mock.callCount(), 0);
+  assert.equal(sessionCalls, 1);
+  // Second verification reuses the persisted v_sess cookie with zero extra LTI hops.
+  await verifyCampus('classroom', io);
+  assert.equal(sessionCalls, 1);
+  assert(JSON.stringify(disk.read()).includes('"key":"v_sess","value":"active"'));
+});
+
+test('classroom session falls back to headless Chromium if Canvas HTTP LTI fails', async (t) => {
+  const dir = await temp(t);
+  const key = randomBytes(32).toString('base64');
+  const disk = serverVault(key, dir);
+  disk.update({ CAMPUS_JAR: snapshot(), CANVAS_TOKEN: 'canvas-failing-token' });
+  const launchMock = t.mock.method(chromium, 'launch', async ({ headless }) => {
+    assert.equal(headless, true);
+    let cookies = [];
+    const page = {
+      goto: async (target) => {
+        cookies = [cookie(new URL(target).hostname, 'fallback-granted')];
+      },
+      url: () => 'https://v.sjtu.edu.cn/jy-application-resourcemanage-ui/',
+      frames: () => [page],
+    };
+    const context = {
+      pages: () => [page],
+      newPage: async () => page,
+      addCookies: async (items) => {
+        cookies = items;
+      },
+      cookies: async () => cookies,
+    };
+    return { newContext: async () => context, close: async () => {}, isConnected: () => true };
+  });
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const u = new URL(url);
+    if (u.origin === 'https://oc.sjtu.edu.cn') return new Response('fail', { status: 500 });
+    if (u.origin === 'https://v.sjtu.edu.cn') {
+      const auth = new Headers(opts.headers).get('Cookie') ?? '';
+      return auth.includes('fallback-granted')
+        ? Response.json({ code: '0', result: { user: { userName: 'student' } } })
+        : Response.json({ code: -1 }, { status: 500 });
+    }
+    throw new Error(`Unexpected fetch: ${u.href}`);
+  });
+  const access = campusAccess(disk);
+  const config = settings(disk, {});
+  const io = createIO(signal(), { ...config, campus: access.bind(config) }, dir);
+  await verifyCampus('classroom', io);
+  assert.equal(launchMock.mock.callCount(), 1);
+});

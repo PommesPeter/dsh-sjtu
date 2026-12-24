@@ -37,7 +37,8 @@ test('owner endpoint verifies before saving, tools use the binding immediately, 
   };
   apply(ctx);
   t.after(dispose);
-  const invoke = async (name) => tools.get(name).execute({}, { signal: AbortSignal.timeout(3000) });
+  const invoke = async (name) =>
+    tools.get('sjtu').execute({ op: name }, { signal: AbortSignal.timeout(3000) });
   const received = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     received.push(new Headers(init.headers).get('Authorization'));

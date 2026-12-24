@@ -1,6 +1,6 @@
 # dsh-sjtu · 上海交大校园服务
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里查询交大课表、成绩、课堂录像、Canvas 作业、教务通知和校园邮箱。插件提供「设置 → 交大账号」、`/sjtu` 命令和 86 个 `sjtu_*` 工具。接口适配与校园登录流程参考 [Dela](https://github.com/Chang-Yo/Dela)。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里查询交大课表、成绩、课堂录像、Canvas 作业、教务通知和校园邮箱。插件提供「设置 → 交大账号」、`/sjtu` 命令，以及参考 [Dela](https://github.com/Chang-Yo/Dela) 渐进披露设计重构的 **1 个轻量工具（`sjtu`，内置 `op="help"`）+ 9 个按需加载的领域技能（`sjtu-*`）**，覆盖全部 85 项独立校园操作（也可通过 `SJTU_TOOL_MODE=flat` 切回 85 个平铺工具）。接口适配与校园登录流程参考 [Dela](https://github.com/Chang-Yo/Dela)，插件完全独立运行、不桥接 Dela。
 
 **校园服务只需登录一次。** 在运行 dsh 的电脑上点击「校园统一登录」，在弹出的交大官网完成 jAccount 认证。插件验证成功后自动关闭窗口，面板显示「已连接」。教务网、研究生系统、课堂视频和交大云盘按需复用这个会话。日常使用只需启动 `dsh web`，无需另外安装 Dela、浏览器扩展或常驻服务。
 
@@ -21,10 +21,10 @@ dsh --version
 
 ### 方式 A：从安装包安装（推荐）
 
-下载 `dsh-sjtu-1.6.0.tgz`，进入文件所在目录，直接安装，无需先解压：
+下载 `dsh-sjtu-1.7.1.tgz`，进入文件所在目录，直接安装，无需先解压：
 
 ```sh
-dsh plugin --profile web add ./dsh-sjtu-1.6.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.1.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -37,7 +37,7 @@ dsh web
 npm ci
 npm test
 npm pack
-dsh plugin --profile web add ./dsh-sjtu-1.6.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.1.tgz
 dsh web
 ```
 
@@ -84,7 +84,6 @@ Canvas、jCourse、水源和邮箱有独立的接口授权，按需在账号面�
 | `/sjtu add 周五前提交实验报告` | 新建一条个人待办 |
 | `/sjtu todos` | 查看个人待办和已同步的作业 |
 | `/sjtu remove 完整UUID` | 将 `完整UUID` 替换成待办编号，删除对应个人事项 |
-| `/sjtu doctor` | 检查可选的 Dela 技能桥接环境 |
 
 ### 用自然语言提问
 
@@ -138,9 +137,17 @@ dsh web
 dsh plugin --profile web remove dsh-sjtu
 ```
 
-## 6. 开发与可选集成
+## 6. 工具效率模式与开发
 
-源码为 Node.js ESM，无需编译。`index.mjs` 注册工具与审批，`client.js` 接入 dsh Web，`accounts.mjs` 和 `accounts.html` 管理授权，`campus.mjs` 处理校园会话，`services/` 为各服务适配器。
+插件默认启用 **compact 渐进披露模式**，每轮仅向模型暴露 **1 个工具**（`sjtu`，内置 `op="help"` 查状态、域约定、操作签名与完整 Schema），并通过 `ctx.skills` 按需提供 9 个领域技能（`sjtu-academics`、`sjtu-curriculum`、`sjtu-canvas`、`sjtu-classroom`、`sjtu-jcourse`、`sjtu-shuiyuan`、`sjtu-mail`、`sjtu-pan`、`sjtu-todo`），内嵌操作约定与紧凑参数签名；只读操作支持并行执行（`isConcurrencySafe`）。
+
+如需兼容旧版 85 个平铺 `sjtu_*` 工具，可在启动前设置：
+
+```sh
+SJTU_TOOL_MODE=flat dsh web
+```
+
+源码为 Node.js ESM，无需编译。`index.mjs` 注册工具、技能与审批，`catalog.mjs` 维护领域目录、紧凑签名与技能生成器，`client.js` 接入 dsh Web，`accounts.mjs` 和 `accounts.html` 管理授权，`campus.mjs` 处理校园会话，`services/` 为各服务适配器。
 
 ```sh
 npm ci
@@ -149,21 +156,7 @@ npm run sjtu -- status
 npm pack --dry-run
 ```
 
-常规自动化测试使用模拟账号和响应。可将 `SJTU_TEST_DELA_ROOT` 指向已构建的 Dela 根目录，额外检验真实技能脚本的 `help` 接口。
-
-<details>
-<summary>已有 Dela 安装时，如何启用可选桥接模式？</summary>
-
-普通安装使用插件自己的账号和工具。若已有 [Dela](https://github.com/Chang-Yo/Dela) 并需要复用其技能，可设置 `DELA_ROOT` 指向同时包含 `out/skills` 和 `node_modules` 的构建根目录，再运行：
-
-```sh
-dsh plugin --profile web exec dsh-sjtu doctor --probe
-SJTU_DELA_MODE=bridge dsh web
-```
-
-以上为 POSIX shell 语法。也可单独指定 `DELA_EXECUTABLE`、`DELA_SKILLS_DIR`、`DELA_NODE_MODULES`、`DELA_USER_DATA`、`DELA_STORAGE`。桥接模式使用 Dela 的账号与资料，注册 8 个领域的 62 个操作及 1 个诊断工具，替代默认工具集合。恢复默认模式时移除 `SJTU_DELA_MODE` 并重启。
-
-</details>
+常规自动化测试使用模拟账号和响应，无需安装 Dela。
 
 ## 许可与致谢
 

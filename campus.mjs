@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CookieJar } from 'tough-cookie';
+import { load } from 'cheerio/slim';
 import {
   browserJar,
   createIO,
@@ -35,7 +36,7 @@ export async function verifyCampus(site, io) {
     if (!r.ok || !Array.isArray((await r.json().catch(() => null))?.kbList))
       fail('教务网尚未确认登录，请完成学校认证。');
   } else if (site === 'graduate') await readGraduateSchedule(io, currentSemester());
-  else if (site === 'classroom') await checkLogin(io);
+  else if (site === 'classroom') await checkLogin(io, { force: true });
   else if (site === 'pan') await verifyPan(io);
   else fail('未知的校园服务。');
 }
@@ -167,25 +168,142 @@ export async function startCampus(saved) {
 }
 
 // Keep the Canvas access token on its own origin. Canvas returns a one-time LTI launch URL.
-async function canvasLaunch(io) {
-  for (const course of await list(io, 'courses?enrollment_state=active')) {
-    if (!Number.isSafeInteger(course.id)) continue;
-    const tabs = await list(io, `courses/${course.id}/tabs`);
-    const tab = tabs.find((t) => t.label?.includes('课堂视频') && !t.label.includes('旧版'));
-    if (!tab?.html_url) continue;
-    const tool = URL.parse(tab.html_url, canvasOrigin);
-    if (tool?.origin !== canvasOrigin || tool.username || tool.password) continue;
-    const u = new URL('/login/session_token', canvasOrigin);
-    u.searchParams.set('return_to', tool.href);
-    const r = await io.fetch(u, {
-      headers: { Authorization: `Bearer ${io.secret('CANVAS_TOKEN')}` },
-      redirect: 'error',
-    });
-    if (!r.ok) return null;
-    const launch = URL.parse((await r.json()).session_url);
-    if (launch?.origin === canvasOrigin && !launch.username && !launch.password) return launch.href;
+async function requestSessionToken(io, toolHref) {
+  const u = new URL('/login/session_token', canvasOrigin);
+  u.searchParams.set('return_to', toolHref);
+  const r = await io.fetch(u, {
+    headers: { Authorization: `Bearer ${io.secret('CANVAS_TOKEN')}` },
+    redirect: 'error',
+  });
+  if (!r.ok) {
+    await r.body?.cancel();
+    return null;
+  }
+  const launch = URL.parse((await r.json()).session_url);
+  if (launch?.origin === canvasOrigin && !launch.username && !launch.password) return launch.href;
+  return null;
+}
+
+async function canvasLaunch(io, state) {
+  const canvasAccount = io.account?.('canvas') ?? null;
+  if (state?.ltiToolUrl && state.ltiCanvasAccount === canvasAccount) {
+    const launch = await requestSessionToken(io, state.ltiToolUrl).catch(() => null);
+    if (launch) return launch;
+    state.ltiToolUrl = undefined;
+    state.ltiCanvasAccount = undefined;
+  }
+  const courseList = (await list(io, 'courses?enrollment_state=active')).filter((course) =>
+    Number.isSafeInteger(course.id),
+  );
+  const batchSize = 5;
+  for (let i = 0; i < courseList.length; i += batchSize) {
+    const batch = courseList.slice(i, i + batchSize);
+    const tabLists = await Promise.all(
+      batch.map((course) => list(io, `courses/${course.id}/tabs`).catch(() => [])),
+    );
+    for (const tabs of tabLists) {
+      const tab = tabs.find((t) => t.label?.includes('课堂视频') && !t.label.includes('旧版'));
+      if (!tab?.html_url) continue;
+      const tool = URL.parse(tab.html_url, canvasOrigin);
+      if (tool?.origin !== canvasOrigin || tool.username || tool.password) continue;
+      const launch = await requestSessionToken(io, tool.href);
+      if (!launch) return null;
+      if (state) {
+        state.ltiToolUrl = tool.href;
+        state.ltiCanvasAccount = canvasAccount;
+      }
+      return launch;
+    }
   }
   return null;
+}
+
+// Fast path modeled on Dela: renew v.sjtu.edu.cn via Canvas LTI purely over HTTP without launching Chromium.
+async function canvasHttpLogin(state, config, request, signal) {
+  const launchUrl = await canvasLaunch(createIO(signal, config, undefined, request), state).catch((e) => {
+    if (signal.aborted) throw e;
+    return null;
+  });
+  if (!launchUrl) return false;
+  const classroomOrigin = new URL(entries.classroom).origin;
+  const classroomPath = new URL(entries.classroom).pathname;
+  const before = state.jar.cloneSync();
+  const vJar = state.jar.cloneSync();
+  const ocJar = new CookieJar();
+  let url = new URL(launchUrl);
+  let method = 'GET';
+  let body;
+  try {
+    for (let hop = 0; hop < 15; hop++) {
+      signal.throwIfAborted();
+      if (url.origin !== canvasOrigin && url.origin !== classroomOrigin) return false;
+      if (url.origin === classroomOrigin && url.pathname === classroomPath) {
+        const hashQuery = url.hash.includes('?') ? url.hash.slice(url.hash.indexOf('?') + 1) : '';
+        const jwt = url.searchParams.get('jwt_token') ?? new URLSearchParams(hashQuery).get('jwt_token');
+        if (jwt) {
+          const authUrl = new URL('https://v.sjtu.edu.cn/jy-application-resourcemanage/authority/me');
+          const res = await sendCampus(vJar, request, authUrl, {
+            method: 'GET',
+            headers: { Accept: 'application/json', Referer: entries.classroom, 'jwt-token': jwt },
+            signal,
+          });
+          if (!res.ok) {
+            await res.body?.cancel();
+            return false;
+          }
+          const payload = await res.json().catch(() => null);
+          if (String(payload?.code) !== '0' || !payload?.result?.user) return false;
+        } else {
+          try {
+            await verifyCampus('classroom', probeIO(vJar, signal));
+          } catch {
+            signal.throwIfAborted();
+            return false;
+          }
+        }
+        signal.throwIfAborted();
+        state.jar = mergeSession(state.jar, before, vJar);
+        state.save();
+        return true;
+      }
+      const jar = url.origin === classroomOrigin ? vJar : ocJar;
+      const res = await sendCampus(jar, request, url, {
+        method,
+        body,
+        headers: body !== undefined ? { 'Content-Type': 'application/x-www-form-urlencoded' } : undefined,
+        signal,
+      });
+      const location = res.headers.get('location');
+      if ([301, 302, 303, 307, 308].includes(res.status) && location) {
+        await res.body?.cancel();
+        url = new URL(location, url);
+        if (res.status !== 307 && res.status !== 308) {
+          method = 'GET';
+          body = undefined;
+        }
+        continue;
+      }
+      if (!res.ok) {
+        await res.body?.cancel();
+        return false;
+      }
+      const $ = load(await res.text());
+      const form = $('#tool_form, #authorization_redirect_form').first();
+      const action = form.attr('action');
+      if (!form.length || form.attr('method')?.toLowerCase() !== 'post' || !action) return false;
+      const params = new URLSearchParams();
+      form.find('input[name]').each((_, el) => {
+        params.append($(el).attr('name'), $(el).attr('value') ?? '');
+      });
+      url = new URL(action, url);
+      method = 'POST';
+      body = params.toString();
+    }
+    return false;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return false;
+  }
 }
 
 // Only merge the browser's changes: another request may have renewed a different domain while it ran.
@@ -218,7 +336,7 @@ async function silentLogin(site, state, config, signal) {
     const page = await context.newPage();
     const candidates = [entries[site]];
     if (site === 'classroom' && config.get('CANVAS_TOKEN')) {
-      const url = await canvasLaunch(createIO(signal, config)).catch(() => null);
+      const url = await canvasLaunch(createIO(signal, config), state).catch(() => null);
       if (url) candidates.unshift(url);
     }
     for (const url of candidates) {
@@ -241,7 +359,7 @@ async function silentLogin(site, state, config, signal) {
           try {
             await verifyCampus(site, probeIO(jar, signal));
           } catch {
-            await delay(950, undefined, { signal });
+            await delay(350, undefined, { signal });
             continue;
           }
           signal.throwIfAborted();
@@ -249,7 +367,7 @@ async function silentLogin(site, state, config, signal) {
           state.save();
           return;
         }
-        await delay(800, undefined, { signal });
+        await delay(300, undefined, { signal });
       }
     }
     if (URL.parse(page.url())?.hostname === 'jaccount.sjtu.edu.cn') fail(expired);
@@ -325,9 +443,11 @@ export function campusAccess(store, env = {}) {
       if (!current || current.id !== id) {
         if (settings(store, env).account('campus') !== id) fail('校园账号已切换，请重新查询。');
         invalidate();
+        const initialJar = CookieJar.deserializeSync(config.secret('CAMPUS_JAR'));
         const state = {
           id,
-          jar: CookieJar.deserializeSync(config.secret('CAMPUS_JAR')),
+          jar: initialJar,
+          lastSerialized: JSON.stringify(initialJar.serializeSync()),
           pending: new Map(),
           lifetime: new AbortController(),
           save() {
@@ -336,7 +456,11 @@ export function campusAccess(store, env = {}) {
               invalidate();
               return;
             }
-            store.update({ CAMPUS_JAR: state.jar.serializeSync(), CAMPUS_BINDING: id });
+            const serialized = state.jar.serializeSync();
+            const digest = JSON.stringify(serialized);
+            if (digest === state.lastSerialized) return;
+            state.lastSerialized = digest;
+            store.update({ CAMPUS_JAR: serialized, CAMPUS_BINDING: id });
           },
         };
         current = state;
@@ -364,7 +488,12 @@ export function campusAccess(store, env = {}) {
       let pending = state.pending.get(site);
       if (!pending) {
         const stop = AbortSignal.any([combined, AbortSignal.timeout(40000)]);
-        pending = silentLogin(site, state, config, stop).finally(() => state.pending.delete(site));
+        pending = (async () => {
+          if (site === 'classroom' && config.get('CANVAS_TOKEN')) {
+            if (await canvasHttpLogin(state, config, request, stop)) return;
+          }
+          await silentLogin(site, state, config, stop);
+        })().finally(() => state.pending.delete(site));
         state.pending.set(site, pending);
       }
       try {

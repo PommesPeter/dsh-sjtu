@@ -1,5 +1,5 @@
 // Domain catalog, compact signature formatter, alias resolver, and bundled dsh-skill provider.
-// Modeled on Dela's progressive-disclosure domain-skill architecture, implemented purely
+// Progressive-disclosure domain-skill architecture, implemented purely
 // standalone with in-process typed signatures, parallel-read classification, and self-healing hints.
 
 export const SKILL_PROVIDER_NAME = 'dsh-sjtu';

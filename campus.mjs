@@ -218,7 +218,7 @@ async function canvasLaunch(io, state) {
   return null;
 }
 
-// Fast path modeled on Dela: renew v.sjtu.edu.cn via Canvas LTI purely over HTTP without launching Chromium.
+// Fast path: renew v.sjtu.edu.cn via Canvas LTI purely over HTTP without launching Chromium.
 async function canvasHttpLogin(state, config, request, signal) {
   const launchUrl = await canvasLaunch(createIO(signal, config, undefined, request), state).catch((e) => {
     if (signal.aborted) throw e;

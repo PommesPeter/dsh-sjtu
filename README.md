@@ -1,6 +1,6 @@
 # dsh-sjtu · 上海交大校园服务
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里查询交大课表、成绩、课堂录像、Canvas 作业、教务通知和校园邮箱。插件提供「设置 → 交大账号」、`/sjtu` 命令，以及参考 [Dela](https://github.com/Chang-Yo/Dela) 渐进披露设计重构的 **1 个轻量工具（`sjtu`，内置 `op="help"`）+ 9 个按需加载的领域技能（`sjtu-*`）**，覆盖全部 85 项独立校园操作（也可通过 `SJTU_TOOL_MODE=flat` 切回 85 个平铺工具）。接口适配与校园登录流程参考 [Dela](https://github.com/Chang-Yo/Dela)，插件完全独立运行、不桥接 Dela。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里查询交大课表、成绩、课堂录像、Canvas 作业、教务通知和校园邮箱。插件提供「设置 → 交大账号」、`/sjtu` 命令，以及采用渐进披露设计的 **1 个轻量工具（`sjtu`，内置 `op="help"`）+ 9 个按需加载的领域技能（`sjtu-*`）**，覆盖全部 85 项校园操作（也可通过 `SJTU_TOOL_MODE=flat` 切回 85 个平铺工具），完全独立运行。
 
 **校园服务只需登录一次。** 在运行 dsh 的电脑上点击「校园统一登录」，在弹出的交大官网完成 jAccount 认证。插件验证成功后自动关闭窗口，面板显示「已连接」。教务网、研究生系统、课堂视频和交大云盘按需复用这个会话。日常使用只需启动 `dsh web`，无需另外安装 Dela、浏览器扩展或常驻服务。
 

@@ -5,7 +5,7 @@
 <p><a href="README.md"><b>简体中文</b></a> · <a href="README.en.md">English</a></p>
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-1.7.4-4f8cff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.7.5-4f8cff?style=flat-square">
   <img alt="DSH" src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-1f6feb?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-2ea44f?style=flat-square"></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Node.js-ESM-f7df1e?style=flat-square">
@@ -19,7 +19,7 @@
 | --- | --- |
 | 仓库 | <https://github.com/PommesPeter/dsh-sjtu> |
 | 插件入口 | `设置 → 交大账号`、`/sjtu` 命令、`sjtu` 工具 |
-| 当前版本 | `1.7.4` |
+| 当前版本 | `1.7.5` |
 | 运行要求 | `DeepSeek Harness >=0.3.0-rc.4 <0.4.0` · `Node.js ^24.22.3 \|\| >=26.13.1` |
 | 许可协议 | GPL-3.0-or-later |
 
@@ -39,8 +39,8 @@
 1. 打开 DeepSeek Harness，进入侧栏 **插件** 页面。
 2. 点击 **添加插件** → **安装第三方插件**。
 3. 输入以下任意一种官方支持的安装来源，确认后完成安装：
-   - **GitHub 仓库**：`https://github.com/PommesPeter/dsh-sjtu` 或 `github:PommesPeter/dsh-sjtu#v1.7.4`（纯 Node.js ESM，无需构建脚本）
-   - **本地 `.tgz` 安装包**：`/path/to/dsh-sjtu-1.7.4.tgz`
+   - **GitHub 仓库**：`https://github.com/PommesPeter/dsh-sjtu` 或 `github:PommesPeter/dsh-sjtu#v1.7.5`（纯 Node.js ESM，无需构建脚本）
+   - **本地 `.tgz` 安装包**：`/path/to/dsh-sjtu-1.7.5.tgz`
    - **本地仓库目录**：`/path/to/dsh-sjtu`
 
 > 若目标 GitHub 仓库为私有仓库，需要本机具备 Git/SSH 读取权限，或改用本地 `.tgz` / 克隆目录安装。插件页升级第三方插件时，请先**卸载**旧版本，再安装新版本。
@@ -49,10 +49,10 @@
 
 ```bash
 # 从 GitHub 标签安装（推荐锁定版本）
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.4
+dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.5
 
 # 或从本地 .tgz 安装包安装
-dsh plugin --profile web add ./dsh-sjtu-1.7.4.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.5.tgz
 
 # 或从本地克隆目录安装
 dsh plugin --profile web add ./dsh-sjtu
@@ -184,19 +184,6 @@ npm pack --dry-run
 
 源码为纯 Node.js ESM，无需构建编译；自动化测试使用模拟账号与响应，无需真实校园凭据。
 
-<details>
-<summary>展开查看版本变更记录（1.6.0 – 1.7.4）</summary>
-
-| 版本 | 要点 |
-| --- | --- |
-| `1.7.4` | 修复审批期间换号、凭据并发写入和课表缓存问题。加快 Canvas 翻页和邮件同步，补齐中英文参数说明，改进云盘上传校验 |
-| `1.7.3` | 修复 `accounts.html` 启动时因 `state` 声明顺序导致的 TDZ `ReferenceError` 卡住问题，并补充启动与语言切换测试 |
-| `1.7.2` | 新增中英双语自动跟随（`locale.preference` / `SJTU_LOCALE`），覆盖宿主、技能、命令、设置界面与详情文档 |
-| `1.7.1` | 升级为 `compact` 渐进披露架构（1 个 `sjtu` 工具 + 9 个 `sjtu-*` 技能），新增纯 HTTP Canvas LTI 课堂视频续期与 `classroomCache` 内存缓存 |
-| `1.6.0` | 首个独立版本，支持原生 jAccount 统一登录与九大校园服务 |
-
-</details>
-
 ## 🤝 许可与说明
 
-本项目采用 [GPL-3.0-or-later](LICENSE) 协议发布，来源说明与主要变更记录见 [NOTICE.md](NOTICE.md)。本项目由社区维护，与上海交通大学及 DeepSeek 无官方隶属关系。
+本项目采用 [GPL-3.0-or-later](LICENSE) 协议发布，来源说明见 [NOTICE.md](NOTICE.md)。本项目由社区维护，与上海交通大学及 DeepSeek 无官方隶属关系。

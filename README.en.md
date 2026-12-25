@@ -5,7 +5,7 @@
 <p><a href="README.md">简体中文</a> · <a href="README.en.md"><b>English</b></a></p>
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-1.7.4-4f8cff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.7.5-4f8cff?style=flat-square">
   <img alt="DSH" src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-1f6feb?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-2ea44f?style=flat-square"></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Node.js-ESM-f7df1e?style=flat-square">
@@ -19,7 +19,7 @@
 | --- | --- |
 | Repository | <https://github.com/PommesPeter/dsh-sjtu> |
 | DSH Entry | `Settings → SJTU Accounts`, `/sjtu` command, `sjtu` tool |
-| Current Version | `1.7.4` |
+| Current Version | `1.7.5` |
 | Compatibility | `DeepSeek Harness >=0.3.0-rc.4 <0.4.0` · `Node.js ^24.22.3 \|\| >=26.13.1` |
 | License | GPL-3.0-or-later |
 
@@ -39,8 +39,8 @@
 1. Open DeepSeek Harness and navigate to **Plugins** in the sidebar.
 2. Click **Add plugin** → **Install a third-party plugin**.
 3. Enter any officially supported install spec and confirm:
-   - **GitHub repository**: `https://github.com/PommesPeter/dsh-sjtu` or `github:PommesPeter/dsh-sjtu#v1.7.4` (pure Node.js ESM, no build script needed)
-   - **Local `.tgz` archive**: `/path/to/dsh-sjtu-1.7.4.tgz`
+   - **GitHub repository**: `https://github.com/PommesPeter/dsh-sjtu` or `github:PommesPeter/dsh-sjtu#v1.7.5` (pure Node.js ESM, no build script needed)
+   - **Local `.tgz` archive**: `/path/to/dsh-sjtu-1.7.5.tgz`
    - **Local clone directory**: `/path/to/dsh-sjtu`
 
 > Private GitHub repositories require local Git/SSH access; otherwise install from a local `.tgz` archive or cloned directory. To upgrade a third-party plugin in the UI, **uninstall** the old version before installing the new one.
@@ -49,10 +49,10 @@
 
 ```bash
 # Install from a GitHub tag (recommended to pin version)
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.4
+dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.5
 
 # Or install from a local .tgz archive
-dsh plugin --profile web add ./dsh-sjtu-1.7.4.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.5.tgz
 
 # Or install from a local clone directory
 dsh plugin --profile web add ./dsh-sjtu
@@ -184,19 +184,6 @@ npm pack --dry-run
 
 The source is plain Node.js ESM with no build step; automated tests use mocked accounts and responses and require no live campus credentials.
 
-<details>
-<summary>Expand changelog (1.6.0 – 1.7.4)</summary>
-
-| Version | Highlights |
-| --- | --- |
-| `1.7.4` | Fixed account changes during approval, concurrent credential updates and timetable caching. Improved Canvas pagination, mail sync, bilingual parameter help and Pan upload checks |
-| `1.7.3` | Fixed `accounts.html` startup freeze caused by a TDZ `ReferenceError` on `state`, and added startup & live locale-switch tests |
-| `1.7.2` | Added automatic bilingual localization (`locale.preference` / `SJTU_LOCALE`) across host, skills, commands, Settings UI, and detail docs |
-| `1.7.1` | Switched to `compact` progressive disclosure (1 `sjtu` tool + 9 `sjtu-*` skills), added HTTP Canvas LTI session renewal and in-memory `classroomCache` |
-| `1.6.0` | Initial standalone release with native jAccount unified sign-in and nine campus services |
-
-</details>
-
 ## 🤝 License & Notice
 
-Released under [GPL-3.0-or-later](LICENSE). See [NOTICE.md](NOTICE.md) for source attribution and a summary of major changes. This plugin is community-maintained and is not officially affiliated with Shanghai Jiao Tong University or DeepSeek.
+Released under [GPL-3.0-or-later](LICENSE). See [NOTICE.md](NOTICE.md) for source attribution. This plugin is community-maintained and is not officially affiliated with Shanghai Jiao Tong University or DeepSeek.

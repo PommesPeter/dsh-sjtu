@@ -65,6 +65,12 @@ https://github.com/PommesPeter/dsh-sjtu
 - 凭据默认加密保存。课表和 Canvas 缓存按账号区分，**个人待办、下载和草稿**在同一系统用户下共享。断开账号不会删除这些文件。
 - 模型服务商可能收到对话中的课程和邮件内容。请只在可信的个人实例上使用。
 
+## 致谢
+
+感谢 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 团队开源插件框架，提供工具调用、技能加载和用户审批机制。
+
+特别感谢 [Dela](https://github.com/Chang-Yo/Dela) 的作者和贡献者开源交大校园服务的实现。我们在此基础上移植并改写了校园登录、课表查询、课堂回放等功能。
+
 ---
 
 [项目仓库](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE) · [来源说明](https://github.com/PommesPeter/dsh-sjtu/blob/main/NOTICE.md)

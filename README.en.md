@@ -65,6 +65,12 @@ Commands you enter directly in chat run without a model call.
 - Credentials are encrypted by default. Timetable and Canvas caches are separate per account. **Personal tasks, downloads and drafts** are shared within the same OS user account. Disconnecting a service leaves those files in place.
 - Your model provider may receive course material, email and other tool results. Use a trusted personal instance.
 
+## Acknowledgments
+
+Thanks to the [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) team for the open-source plugin framework that handles tool calls, skill loading and user approvals.
+
+Special thanks to the authors and contributors of [Dela](https://github.com/Chang-Yo/Dela) for open-sourcing their SJTU integrations. We adapted their code for campus sign-in, timetable queries, lecture recordings and other campus services.
+
 ---
 
 [Repository](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE) · [Attribution](https://github.com/PommesPeter/dsh-sjtu/blob/main/NOTICE.md)

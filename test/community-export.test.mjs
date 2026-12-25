@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -54,7 +54,7 @@ test('水源导出按楼号合并完整楼层流，保留长文、Markdown 和�
   });
   const result = await run();
   assert.equal(result.postCount, 105);
-  assert.equal(dirname(dirname(result.path)), join(home, 'downloads'));
+  assert.equal(await realpath(dirname(dirname(result.path))), await realpath(join(home, 'downloads')));
   assert.deepEqual(
     batches.map((ids) => ids.length),
     [100, 4],

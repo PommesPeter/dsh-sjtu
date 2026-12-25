@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { CANVAS_CACHE_META } from './canvas-cache.mjs';
 
 const colors = ['rose', 'peach', 'sand', 'sage', 'teal', 'blue', 'lilac', 'slate'];
 const instant = z.iso.datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value)));
@@ -96,7 +97,17 @@ async function query(args, io) {
   if (from >= until) io.fail('开始时间须早于结束时间。');
   const keyword = query.toLowerCase();
   const tasks = personalItems(io);
-  const assignments = await io.cachedAssignments();
+  let canvasState;
+  if (io.cachedAssignmentsState) {
+    canvasState = await io.cachedAssignmentsState();
+  } else {
+    const list = (await io.cachedAssignments?.()) ?? [];
+    const meta = list?.[CANVAS_CACHE_META];
+    canvasState = meta
+      ? { ...meta, items: list }
+      : { configured: false, syncedAt: null, error: null, failedCourses: [], items: list };
+  }
+  const assignments = canvasState.items ?? [];
   const matches = [];
   for (const item of tasks.concat(assignments.map(canvasItem))) {
     if (completed !== undefined && item.status !== (completed ? 'done' : 'open')) continue;
@@ -111,11 +122,29 @@ async function query(args, io) {
   matches.sort((a, b) =>
     a.start - b.start || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id),
   );
+  const warnings = [];
+  if (canvasState.configured) {
+    if (!canvasState.syncedAt) warnings.push('Canvas 作业尚未同步，请先运行 sjtu_refresh_assignments。');
+    else if (canvasState.error) warnings.push(canvasState.error);
+  }
   return {
     items: matches.slice(offset, offset + limit).map(({ item }) => item),
     total: matches.length,
     nextOffset: offset + limit < matches.length ? offset + limit : null,
-    freshness: { kind: 'cached' },
+    freshness: { kind: 'cached', ...(canvasState.syncedAt ? { syncedAt: canvasState.syncedAt } : {}) },
+    canvas: {
+      configured: Boolean(canvasState.configured),
+      syncedAt: canvasState.syncedAt ?? null,
+      ...(canvasState.error ? { error: canvasState.error } : {}),
+      ...(canvasState.failedCourses?.length ? { failedCourses: canvasState.failedCourses } : {}),
+      complete: warnings.length === 0,
+      ...(warnings.length ? { warnings } : {}),
+    },
+    coverage: {
+      scope: 'todos_and_canvas',
+      complete: warnings.length === 0,
+      ...(warnings.length ? { warnings } : {}),
+    },
   };
 }
 

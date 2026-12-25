@@ -1,6 +1,6 @@
 {
   "name": "dsh-sjtu",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "description": "DeepSeek Harness 上海交通大学校园服务插件：jAccount、教务、Canvas、课堂视频、云盘与邮箱",
   "license": "GPL-3.0-or-later",
   "type": "module",

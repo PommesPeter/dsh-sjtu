@@ -34,7 +34,7 @@ function firstMonday(value) {
 }
 
 function termStart(labels = []) {
-  const candidates = [];
+  const mondays = new Set();
   for (const label of labels) {
     const text = typeof label === 'string' ? label : JSON.stringify(label);
     const week = Number(text.match(/第\s*(\d+)\s*周/)?.[1] ?? label?.zc ?? label?.zs ?? 1);
@@ -45,39 +45,154 @@ function termStart(labels = []) {
       .slice(1)
       .map((part) => part.padStart(2, '0'))
       .join('-');
-    if (date.safeParse(value).success) candidates.push(Date.parse(value) - (week - 1) * 7 * day);
-  }
-  return candidates.length ? firstMonday(dateText(Math.min(...candidates))) : null;
-}
-
-function expandWeeks(value = '') {
-  const weeks = new Set();
-  for (const part of value.split(/[,，、;；]/)) {
-    const [start, end = start] = part.match(/\d+/g)?.map(Number) ?? [];
-    for (let n = start; n <= end && n <= 30; n++) {
-      if (n < 1 || (part.includes('单') && n % 2 === 0) || (part.includes('双') && n % 2)) continue;
-      weeks.add(n);
+    if (date.safeParse(value).success) {
+      mondays.add(firstMonday(dateText(Date.parse(value) - (week - 1) * 7 * day)));
     }
   }
-  return [...weeks].sort((a, b) => a - b);
+  const candidates = [...mondays].sort();
+  if (candidates.length === 0) return { semesterStart: null, candidates: [], conflict: false };
+  if (candidates.length === 1) return { semesterStart: candidates[0], candidates, conflict: false };
+  return { semesterStart: null, candidates, conflict: true };
+}
+
+function parseWeeks(value = '') {
+  const raw = String(value ?? '').trim();
+  if (!raw) return { weeks: [], irregular: [] };
+  const weeks = new Set();
+  const irregular = [];
+  for (const partRaw of raw.split(/[,，、;；]/)) {
+    const part = partRaw.trim();
+    if (!part) continue;
+    const rangeMatch = part.match(
+      /^(?:第\s*)?(\d+)\s*周?\s*(?:-|~|—|–|至|到)\s*(?:第\s*)?(\d+)\s*周?(?:\s*[（(]?\s*([单双])\s*[)）]?)?$/,
+    );
+    const singleMatch = rangeMatch
+      ? null
+      : part.match(/^(?:第\s*)?(\d+)\s*周?(?:\s*[（(]?\s*([单双])\s*[)）]?)?$/);
+    if (!rangeMatch && !singleMatch) {
+      irregular.push(part);
+      continue;
+    }
+    const start = Number(rangeMatch ? rangeMatch[1] : singleMatch[1]);
+    const end = Number(rangeMatch ? rangeMatch[2] : singleMatch[1]);
+    const parity = rangeMatch ? rangeMatch[3] : singleMatch[2];
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || end > 30) {
+      irregular.push(part);
+      continue;
+    }
+    let added = 0;
+    for (let n = start; n <= end; n++) {
+      if ((parity === '单' && n % 2 === 0) || (parity === '双' && n % 2 === 1)) continue;
+      weeks.add(n);
+      added++;
+    }
+    if (added === 0) irregular.push(part);
+  }
+  return { weeks: [...weeks].sort((a, b) => a - b), irregular };
+}
+
+function parsePeriods(value = '') {
+  const raw = String(value ?? '').trim();
+  if (!raw) return { spans: [], irregular: [] };
+  const numbers = new Set();
+  const irregular = [];
+  for (const partRaw of raw.split(/[,，、;；]/)) {
+    const part = partRaw.trim();
+    if (!part) continue;
+    const rangeMatch = part.match(/^第?\s*(\d+)\s*节?\s*(?:-|~|—|–|至|到)\s*第?\s*(\d+)\s*节?$/);
+    const singleMatch = rangeMatch ? null : part.match(/^第?\s*(\d+)\s*节?$/);
+    if (!rangeMatch && !singleMatch) {
+      irregular.push(part);
+      continue;
+    }
+    const start = Number(rangeMatch ? rangeMatch[1] : singleMatch[1]);
+    const end = Number(rangeMatch ? rangeMatch[2] : singleMatch[1]);
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 1 ||
+      end < start ||
+      end > periods.length
+    ) {
+      irregular.push(part);
+      continue;
+    }
+    for (let n = start; n <= end; n++) numbers.add(n);
+  }
+  const sorted = [...numbers].sort((a, b) => a - b);
+  const spans = [];
+  for (const n of sorted) {
+    const last = spans.at(-1);
+    if (last && n === last[1] + 1) last[1] = n;
+    else spans.push([n, n]);
+  }
+  return { spans, irregular };
+}
+
+function dedupeWarnings(list) {
+  return [...new Set(list.filter(Boolean))];
 }
 
 async function fetchTerm(io, semester, source) {
   if (source !== 'graduate') {
     const data = await readUndergraduateSchedule(io, semester);
-    if (data.kbList.length || source === 'undergraduate') {
-      const items = data.kbList.map((row) => {
-        const numbers = (row.jcs || row.jc || '').match(/\d+/g)?.map(Number) ?? [];
-        return {
-          courseName: row.kcmc.trim(),
-          classroom: row.cdmc,
-          weekday: Number(row.xqj),
-          startPeriod: numbers[0],
-          endPeriod: numbers.at(-1),
-          weekNumbers: expandWeeks(row.zcd),
-        };
-      });
-      return { source: 'undergraduate', semesterStart: termStart(data.rqazcList), items };
+    const practice = (data.sjkList ?? []).filter((row) => row?.kcmc?.trim());
+    if (data.kbList.length || practice.length || source === 'undergraduate') {
+      const items = [];
+      const warnings = [];
+      if (practice.length > 0) {
+        const names = practice.map((row) => row.kcmc.trim()).join('、');
+        warnings.push(
+          `实践课未包含在按日课表中（共 ${practice.length} 门：${names}），请使用 sjtu_online_schedule 查看。`,
+        );
+      }
+      for (const row of data.kbList) {
+        const courseName = row.kcmc.trim();
+        const { weeks: weekNumbers, irregular: irregularWeeks } = parseWeeks(row.zcd);
+        if (irregularWeeks.length > 0) {
+          warnings.push(
+            `${courseName}：存在无法按常规展开的周次（${row.zcd}），离线课表可能不完整。`,
+          );
+        }
+        const rawPeriods = row.jcs || row.jc || '';
+        const { spans, irregular: irregularPeriods } = parsePeriods(rawPeriods);
+        if (irregularPeriods.length > 0) {
+          warnings.push(
+            `${courseName}：存在无法解析的节次（${rawPeriods}），离线课表可能不完整。`,
+          );
+        }
+        if (spans.length === 0) {
+          items.push({
+            courseName,
+            classroom: row.cdmc,
+            weekday: Number(row.xqj),
+            startPeriod: undefined,
+            endPeriod: undefined,
+            weekNumbers,
+          });
+        } else {
+          for (const [startPeriod, endPeriod] of spans) {
+            items.push({
+              courseName,
+              classroom: row.cdmc,
+              weekday: Number(row.xqj),
+              startPeriod,
+              endPeriod,
+              weekNumbers,
+            });
+          }
+        }
+      }
+      const startInfo = termStart(data.rqazcList);
+      return {
+        source: 'undergraduate',
+        semesterStart: startInfo.semesterStart,
+        startCandidates: startInfo.candidates,
+        startConflict: startInfo.conflict,
+        practiceCount: practice.length,
+        items,
+        warnings,
+      };
     }
   }
   const term = await readGraduateSchedule(io, semester);
@@ -89,7 +204,16 @@ async function fetchTerm(io, semester, source) {
     endPeriod,
     weekNumbers,
   }));
-  return { source: 'graduate', semesterStart: term.semesterStart, items };
+  const startCandidates = term.semesterStartCandidates ?? [];
+  return {
+    source: 'graduate',
+    semesterStart: term.semesterStart,
+    startCandidates,
+    startConflict: startCandidates.length > 1,
+    practiceCount: 0,
+    items,
+    warnings: [],
+  };
 }
 
 function accountId(io) {
@@ -108,10 +232,21 @@ async function withCache(io, action) {
       synced_at TEXT NOT NULL, semester_start TEXT, lessons TEXT NOT NULL,
       PRIMARY KEY (account, semester)
     ) STRICT`);
+    const cols = new Set(db.prepare('PRAGMA table_info(timetable)').all().map((c) => c.name));
+    if (!cols.has('warnings')) {
+      db.exec("ALTER TABLE timetable ADD COLUMN warnings TEXT NOT NULL DEFAULT '[]'");
+    }
+    if (!cols.has('manual_starts')) {
+      db.exec("ALTER TABLE timetable ADD COLUMN manual_starts TEXT NOT NULL DEFAULT '{}'");
+    }
     return action(db);
   } finally {
     db.close();
   }
+}
+
+function conflictWarning(candidates) {
+  return `检测到互相矛盾的第一教学周候选日期（${candidates.join('、')}），请使用 sjtu_sync_schedule 的 semesterStart 参数手动指定。`;
 }
 
 export const syncSchedule = tool(
@@ -121,36 +256,92 @@ export const syncSchedule = tool(
     semester: teachingSemester.optional(),
     source: z.enum(['auto', 'undergraduate', 'graduate']).default('auto'),
     semesterStart: date.optional(),
+    resetSemesterStart: z.boolean().default(false),
   }),
-  async ({ semester = currentSemester(), source, semesterStart }, io) => {
+  async ({ semester = currentSemester(), source, semesterStart, resetSemesterStart }, io) => {
+    if (semesterStart && resetSemesterStart) {
+      io.fail('semesterStart 与 resetSemesterStart 不能同时指定。');
+    }
     const account = accountId(io);
     const term = await fetchTerm(io, semester, source);
-    if (!term.items.some((lesson) => lesson.courseName)) {
+    if (!term.items.some((lesson) => lesson.courseName) && !term.practiceCount) {
       io.fail('课表为空，请核对学期与来源。原有课表不会被清除。');
     }
-    const start = semesterStart ? firstMonday(semesterStart) : term.semesterStart;
     const syncedAt = new Date().toISOString();
     io.signal?.throwIfAborted();
-    const row = await withCache(io, (db) =>
-      db
-        .prepare(
-          `INSERT INTO timetable (account, semester, source, synced_at, semester_start, lessons)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(account, semester) DO UPDATE SET
-          source = excluded.source, synced_at = excluded.synced_at, lessons = excluded.lessons,
-          semester_start = COALESCE(excluded.semester_start,
-            CASE WHEN timetable.source = excluded.source THEN timetable.semester_start END)
-        RETURNING semester_start`,
-        )
-        .get(account, semester, term.source, syncedAt, start, JSON.stringify(term.items)),
-    );
+    const result = await withCache(io, (db) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = db
+          .prepare(
+            'SELECT source, semester_start, manual_starts FROM timetable WHERE account = ? AND semester = ?',
+          )
+          .get(account, semester);
+        let manualStarts = {};
+        try {
+          const parsed = JSON.parse(existing?.manual_starts || '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) manualStarts = parsed;
+        } catch {
+          manualStarts = {};
+        }
+        let finalStart;
+        let isManual = false;
+        if (semesterStart) {
+          finalStart = firstMonday(semesterStart);
+          manualStarts[term.source] = finalStart;
+          isManual = true;
+        } else if (resetSemesterStart) {
+          delete manualStarts[term.source];
+          finalStart = term.semesterStart;
+        } else if (manualStarts[term.source]) {
+          finalStart = manualStarts[term.source];
+          isManual = true;
+        } else {
+          finalStart =
+            term.semesterStart ??
+            (!term.startConflict && existing?.source === term.source ? existing.semester_start : null);
+        }
+        const syncWarnings = dedupeWarnings([
+          ...term.warnings,
+          ...(!isManual && term.startConflict ? [conflictWarning(term.startCandidates)] : []),
+        ]);
+        db.prepare(
+          `INSERT INTO timetable (account, semester, source, synced_at, semester_start, lessons, warnings, manual_starts)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(account, semester) DO UPDATE SET
+            source = excluded.source, synced_at = excluded.synced_at, lessons = excluded.lessons,
+            semester_start = excluded.semester_start,
+            warnings = excluded.warnings,
+            manual_starts = excluded.manual_starts`,
+        ).run(
+          account,
+          semester,
+          term.source,
+          syncedAt,
+          finalStart,
+          JSON.stringify(term.items),
+          JSON.stringify(syncWarnings),
+          JSON.stringify(manualStarts),
+        );
+        db.exec('COMMIT');
+        return { semesterStart: finalStart, syncWarnings };
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {}
+        throw err;
+      }
+    });
+    const warning =
+      result.syncWarnings[0] ?? (!result.semesterStart ? missingStart : undefined);
     return {
       semester,
       source: term.source,
       syncedAt,
-      semesterStart: row.semester_start,
+      semesterStart: result.semesterStart,
       count: term.items.length,
-      ...(!row.semester_start && { warning: missingStart }),
+      ...(warning ? { warning } : {}),
+      ...(result.syncWarnings.length ? { warnings: result.syncWarnings } : {}),
     };
   },
 );
@@ -213,14 +404,24 @@ export const querySchedule = tool(
     const row = await withCache(io, (db) =>
       db
         .prepare(
-          'SELECT synced_at, semester_start, lessons FROM timetable WHERE account = ? AND semester = ?',
+          'SELECT synced_at, semester_start, lessons, warnings FROM timetable WHERE account = ? AND semester = ?',
         )
         .get(account, semester),
     );
     const warnings = [];
-    if (!row) warnings.push('本账号尚未同步该学期课表，请先使用 sjtu_sync_schedule。');
-    else if (!row.semester_start) warnings.push(missingStart);
+    if (!row) {
+      warnings.push('本账号尚未同步该学期课表，请先使用 sjtu_sync_schedule。');
+    } else {
+      try {
+        const stored = JSON.parse(row.warnings || '[]');
+        if (Array.isArray(stored)) warnings.push(...stored);
+      } catch {}
+      if (!row.semester_start && !warnings.some((w) => w.includes('互相矛盾'))) {
+        warnings.push(missingStart);
+      }
+    }
     const items = row?.semester_start ? occurrences(row, range, warnings) : [];
+    const finalWarnings = dedupeWarnings(warnings);
     return {
       semester,
       timezone: 'Asia/Shanghai',
@@ -228,8 +429,8 @@ export const querySchedule = tool(
       freshness: { kind: 'cached', ...(row && { syncedAt: row.synced_at }) },
       coverage: {
         scope: `cached_lessons:${semester}`,
-        complete: warnings.length === 0,
-        ...(warnings.length > 0 && { warnings }),
+        complete: finalWarnings.length === 0,
+        ...(finalWarnings.length > 0 && { warnings: finalWarnings }),
       },
     };
   },

@@ -1,7 +1,7 @@
 import { constants, generateKeyPairSync, privateDecrypt, randomBytes } from 'node:crypto';
 import { input, password, select } from '@inquirer/prompts';
-import { fail } from './runtime.mjs';
-import { startCampus } from './campus.mjs';
+import { fail, serviceEnvState } from './runtime.mjs';
+import { startCampus, stripClassroomCookies } from './campus.mjs';
 
 async function campus(saved) {
   const session = await startCampus(saved);
@@ -81,7 +81,7 @@ export async function verifyAccess(service, fields, signal = new AbortController
   } else fail('不支持此项在线验证。');
 }
 const promptSecret = async (message) => await password({ message, validate: (v) => !!v.trim() });
-export async function login(service, option, store) {
+export async function login(service, option, store, env = process.env) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) fail('请在本机交互式终端登录。');
   service ??= await select({
     message: '选择要配置的服务',
@@ -93,6 +93,9 @@ export async function login(service, option, store) {
       { value: 'mail', name: '交大邮箱' },
     ],
   });
+  if (serviceEnvState(service, env).managed) fail('此项由服务器环境变量管理，请在部署端更新。');
+  const priorCampusBinding =
+    service === 'canvas' && !serviceEnvState('campus', env).managed ? store.read().CAMPUS_BINDING : undefined;
   let fields;
   switch (service) {
     case 'campus':
@@ -132,6 +135,26 @@ export async function login(service, option, store) {
       fail('请选择 campus、canvas、jcourse、shuiyuan 或 mail。');
   }
   if (service !== 'campus') await verifyAccess(service, fields);
-  store.update(fields);
+  if (service === 'canvas') {
+    store.update((saved) => {
+      const next = { ...fields };
+      if (
+        !serviceEnvState('campus', env).managed &&
+        saved?.CAMPUS_JAR &&
+        (!saved.CAMPUS_BINDING ||
+          priorCampusBinding === undefined ||
+          saved.CAMPUS_BINDING === priorCampusBinding)
+      ) {
+        const cleaned = stripClassroomCookies(saved.CAMPUS_JAR);
+        if (cleaned) {
+          next.CAMPUS_JAR = cleaned;
+          if (saved.CAMPUS_BINDING) next.CAMPUS_BINDING = saved.CAMPUS_BINDING;
+        }
+      }
+      return next;
+    });
+  } else {
+    store.update(fields);
+  }
   console.log(`${service} 已在本机配置。`);
 }

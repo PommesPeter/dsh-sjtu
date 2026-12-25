@@ -262,8 +262,12 @@ test('accounts.html inline script boots cleanly, fetches status, and switches la
   sandbox.addEventListener = sandbox.window.addEventListener;
 
   vm.runInNewContext(script, sandbox, { filename: 'accounts.html' });
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
   assert.equal(fetchCount, 1);
   assert.equal(elements.get('load').hidden, true);
@@ -279,4 +283,177 @@ test('accounts.html inline script boots cleanly, fetches status, and switches la
   assert.equal(elements.get('heading').textContent, 'SJTU Accounts');
   assert.equal(elements.get('count').textContent, '2 / 5 connected');
   assert.equal(elements.get('services').children.length, 5);
+});
+
+test('accounts.html posts to its own subpath endpoint when mounted under /profile/sub/api/sjtu/accounts and recognizes zh_CN.UTF-8', async () => {
+  const html = readFileSync(new URL('../accounts.html', import.meta.url), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+  const makeEl = (tag = 'div') => {
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      tagName: tag.toUpperCase(),
+      textContent: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      children: [],
+      dataset: {},
+      style: { setProperty() {} },
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k),
+      hasAttribute: (k) => attrs.has(k),
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      focus() {},
+      scrollIntoView() {},
+    };
+  };
+  const elements = new Map();
+  for (const id of ['heading', 'back', 'refresh', 'subtitle', 'services', 'load', 'count', 'notice', 'error', 'detail', 'editor', 'privacy']) {
+    elements.set(id, makeEl());
+  }
+  const hostRoot = { lang: 'zh_CN.UTF-8', dataset: {} };
+  const requestedUrls = [];
+  const sandbox = {
+    document: {
+      documentElement: Object.assign(makeEl('html'), { lang: 'zh_CN.UTF-8' }),
+      body: makeEl('body'),
+      title: '',
+      getElementById: (id) => elements.get(id) ?? makeEl(),
+      createElement: (tag) => makeEl(tag),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    window: {
+      location: { href: 'https://dsh.test/profile/sub/api/sjtu/accounts?tab=1#top' },
+      frameElement: {
+        ownerDocument: { body: makeEl('body'), documentElement: hostRoot },
+        hasAttribute: () => false,
+        style: {},
+      },
+      addEventListener() {},
+      focus() {},
+    },
+    navigator: { language: 'en-US' },
+    parent: {
+      getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'sans-serif' }),
+      document: { dispatchEvent() {} },
+      KeyboardEvent: class {},
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout,
+    clearTimeout,
+    URL,
+    fetch: async (url) => {
+      requestedUrls.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          storage: 'memory',
+          desktop: true,
+          services: {
+            campus: { configured: false, managed: false },
+            canvas: { configured: false, managed: false },
+            jcourse: { configured: false, managed: false },
+            shuiyuan: { configured: false, managed: false },
+            mail: { configured: false, managed: false },
+          },
+        }),
+      };
+    },
+  };
+  sandbox.addEventListener = sandbox.window.addEventListener;
+
+  vm.runInNewContext(script, sandbox, { filename: 'accounts.html' });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+  assert.deepEqual(requestedUrls, ['https://dsh.test/profile/sub/api/sjtu/accounts']);
+  assert.equal(elements.get('heading').textContent, '交大账号');
+});
+
+test('accountManager treats partial paired env vars as incomplete managed service without vault mixing', async (t) => {
+  const { randomBytes } = await import('node:crypto');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { serverVault } = await import('../runtime.mjs');
+
+  const dir = await mkdtemp(join(tmpdir(), 'sjtu-acc-partial-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const prevHome = process.env.HOME;
+  process.env.HOME = dir;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+  });
+
+  const key = randomBytes(32).toString('base64');
+  // Seed vault with complete old credentials
+  const envBase = { SJTU_WEB_STORE: 'server', SJTU_VAULT_KEY: key };
+  const seeded = serverVault(key, join(dir, '.dsh-sjtu'));
+  seeded.update({
+    MAIL_USER: 'vault@sjtu.edu.cn',
+    MAIL_PASSWORD: 'vault-password',
+    SHUIYUAN_KEY: 'vault-sy-key',
+    SHUIYUAN_CLIENT_ID: 'vault-sy-client',
+  });
+
+  const mgr = accountManager({
+    ...envBase,
+    SJTU_MAIL_USER: 'env@sjtu.edu.cn',
+    SJTU_SHUIYUAN_CLIENT_ID: 'env-sy-client',
+  });
+  t.after(() => mgr.dispose());
+
+  const statusRes = await (await send(mgr.handle, { action: 'status' })).json();
+  assert.equal(statusRes.services.mail.configured, false);
+  assert.equal(statusRes.services.mail.managed, true);
+  assert.equal(statusRes.services.mail.incomplete, true);
+  assert.deepEqual(statusRes.services.mail.missing, ['SJTU_MAIL_PASSWORD']);
+  assert.equal(statusRes.services.shuiyuan.configured, false);
+  assert.equal(statusRes.services.shuiyuan.managed, true);
+  assert.equal(statusRes.services.shuiyuan.incomplete, true);
+  assert.deepEqual(statusRes.services.shuiyuan.missing, ['SJTU_SHUIYUAN_KEY']);
+
+  const verifyMail = await (await send(mgr.handle, { action: 'verify', service: 'mail' })).json();
+  assert.equal(verifyMail.ok, false);
+  assert.match(verifyMail.message, /SJTU_MAIL_PASSWORD/);
+
+  const syncMail = await (await send(mgr.handle, { action: 'sync', service: 'mail' })).json();
+  assert.equal(syncMail.ok, false);
+  assert.match(syncMail.message, /SJTU_MAIL_PASSWORD/);
+
+  const snap = mgr.captureApproval(['mail']);
+  assert.equal(snap.services[0].configured, false);
+  assert.equal(mgr.verifyApproval(snap), true);
+  assert.equal(snap.config.account('mail'), null);
 });

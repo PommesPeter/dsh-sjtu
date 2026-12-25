@@ -7,7 +7,7 @@ export const SKILL_PROVIDER_NAME = 'dsh-sjtu';
 export const BUNDLED_SKILL_RANK = 600;
 
 export function normalizeLang(raw) {
-  return typeof raw === 'string' && /^zh\b/i.test(raw.trim()) ? 'zh' : 'en';
+  return typeof raw === 'string' && /^zh(?:$|[-_.@])/i.test(raw.trim()) ? 'zh' : 'en';
 }
 
 export const DOMAINS = Object.freeze([
@@ -500,7 +500,8 @@ export function formatType(field) {
 
 export function formatSignature(entry, lang = 'zh') {
   const en = normalizeLang(lang) === 'en';
-  const params = Object.entries(entry.spec.parameters ?? {});
+  const paramMap = entry.spec.helpParameters ?? entry.spec.parameters ?? {};
+  const params = Object.entries(paramMap);
   const body = params.length
     ? `{ ${params
         .map(([key, field]) => `${key}${field?.required ? '' : '?'}: ${formatType(field)}`)
@@ -514,16 +515,219 @@ export function formatSignature(entry, lang = 'zh') {
   return `${entry.op}(${body})${notes.length ? ` [${notes.join(en ? ', ' : '，')}]` : ''}`;
 }
 
+const PARAM_DESCRIPTIONS_EN = {
+  '学期，如 2025-2026-1，末位 1 秋、2 春、3 夏。': 'Semester, e.g. 2025-2026-1 (1=Fall, 2=Spring, 3=Summer).',
+  '页码，从 1 开始，每页 30 条。': 'Page number starting at 1 (30 items per page).',
+  '课程代码。': 'Course code.',
+  '教学班名称。': 'Teaching class name.',
+  '成绩分项页码，从 1 开始。': 'Score component page number, starting at 1.',
+  '起始学期（含），如 2024-2025-1。': 'Start semester (inclusive), e.g. 2024-2025-1.',
+  '结束学期（含），如 2025-2026-2。': 'End semester (inclusive), e.g. 2025-2026-2.',
+  'core 核心课程，all 全部课程；默认使用学校设置。': 'core for core courses or all for all courses; defaults to the university setting.',
+  'counted 返回计入统计的成绩，all 返回全部成绩；默认只返回统计。': 'counted for counted grades or all for all grades; omit for summary only.',
+  '修业要求列表中的模块编号，从 1 开始。': 'Module number from the study progress list, starting at 1.',
+  '入学年份（四位数字），如 2024。': 'Four-digit entry year, e.g. 2024.',
+  '专业名称或关键词。': 'Major name or keyword.',
+  '课程名称或课程代码。': 'Course name or course code.',
+  'sjtu_program_plans 返回的培养方案编号。': 'Program plan ID returned by program_plans.',
+  '已存在的本地绝对目录，省略时保存到插件下载目录。': 'Existing local absolute directory; omit to save to the plugin downloads directory.',
+  '上次返回的 nextPage，默认最新一页': 'nextPage from the previous response; defaults to the latest page.',
+  '在当前页标题和摘要中查找关键词': 'Keyword to filter titles and summaries on the current page.',
+  '通知列表中 onSite 为 true 的 url': 'Notice URL with onSite=true from jwc_notices.',
+  '教学周，1 至 30。': 'Teaching week from 1 to 30.',
+  '课表来源：undergraduate 本科、graduate 研究生，默认 auto（本科课表为空时查研究生）。': 'Timetable source: undergraduate, graduate, or auto (default; falls back to graduate when undergraduate is empty).',
+  '第一教学周的日期，YYYY-MM-DD；可手动补充或校正学校返回的开学日期。': 'Date in teaching week 1 (YYYY-MM-DD); manually supply or correct the term start date.',
+  '设为 true 可清除人工校正的开学日期，恢复使用学校接口自动推断。': 'Set to true to clear a manually overridden term start date and restore automatic detection.',
+  '上海时区起始日期（含），YYYY-MM-DD，与 endDate 同用。': 'Inclusive start date in Asia/Shanghai (YYYY-MM-DD); use with endDate.',
+  '上海时区结束日期（含），YYYY-MM-DD，与 startDate 同用。': 'Inclusive end date in Asia/Shanghai (YYYY-MM-DD); use with startDate.',
+  '起始 UTC 时间（含），如 2026-03-02T00:00:00Z，与 endAt 同用。': 'Inclusive start UTC timestamp, e.g. 2026-03-02T00:00:00Z; use with endAt.',
+  '结束 UTC 时间（不含），如 2026-03-02T08:00:00Z，与 startAt 同用。': 'Exclusive end UTC timestamp, e.g. 2026-03-02T08:00:00Z; use with startAt.',
+  '标题关键词，不区分大小写': 'Case-insensitive title keyword.',
+  '跳过匹配的条数，默认 0': 'Number of matching items to skip (default 0).',
+  '最多返回条数，1–100，默认 20': 'Maximum items to return (1-100, default 20).',
+  '仅活跃课程，默认 false': 'Active courses only (default false).',
+  '课程数字 ID，省略时查询所有活跃课程': 'Numeric course ID; omit to query all active courses.',
+  'true 已完成，false 明确未完成，省略包含未知状态': 'true for submitted, false for explicitly unsubmitted, omit to include unknown.',
+  '截止时间下界（含），ISO 8601，如 2026-09-01T00:00:00+08:00': 'Inclusive due-time lower bound in ISO 8601 with timezone, e.g. 2026-09-01T00:00:00+08:00.',
+  '截止时间上界（不含），ISO 8601，须含时区': 'Exclusive due-time upper bound in ISO 8601 with timezone.',
+  '只看未读公告': 'Unread announcements only.',
+  'Canvas 课程数字 ID': 'Numeric Canvas course ID.',
+  '可选类型：file、page、assignment、discussion、announcement、link': 'Optional kind: file, page, assignment, discussion, announcement, or link.',
+  'page、assignment、announcement 或 discussion': 'Content kind: page, assignment, announcement, or discussion.',
+  '列表中返回的 id，数字也请转成字符串': 'Item ID from the list (pass numbers as strings).',
+  '资料中 kind=file 的数字 id 或正文中的 fileId': 'Numeric file ID from kind=file materials or fileId in body.',
+  '包含已结束或已从目录移除的课程': 'Include ended or archived courses removed from the catalog.',
+  '课程数字 ID，省略时跨课查询': 'Numeric course ID; omit to query across courses.',
+  'file、assignment、page、discussion（含公告）或 link': 'Kind: file, assignment, page, discussion (includes announcements), or link.',
+  '截止下界（含），带时区的 ISO 8601 时间': 'Inclusive due lower bound in ISO 8601 with timezone.',
+  '截止上界（不含），带时区的 ISO 8601 时间': 'Exclusive due upper bound in ISO 8601 with timezone.',
+  'true 已完成，false 明确未完成，省略包含待确认状态': 'true for completed, false for explicitly incomplete, omit to include unconfirmed.',
+  '已有本地目录的绝对路径': 'Absolute path to an existing local directory.',
+  'sjtu_search_canvas_sources 返回的 ref.id': 'ref.id returned by search_canvas_sources.',
+  '自定义文件名，不含目录，自动补扩展名': 'Custom filename without directory; extension is added automatically.',
+  '课程名称或课程代码关键词。': 'Course name or course code keyword.',
+  '从 0 开始的偏移量；续读使用上次的 nextOffset。': 'Zero-based offset; pass previous nextOffset to continue.',
+  '返回条数（默认 30，最多 100）；文稿使用字符数（默认 6000，最多 12000）。': 'Max items (default 30, max 100); for transcripts, max characters (default 6000, max 12000).',
+  'sjtu_classroom_courses 返回的教学班 id。': 'Teaching class ID returned by classroom_courses.',
+  'sjtu_classroom_videos 返回的录像 id。': 'Recording ID returned by classroom_videos.',
+  'sjtu_classroom_streams 返回的画面编号。': 'View number returned by classroom_streams.',
+  '开始秒数，默认 0。': 'Start time in seconds (default 0).',
+  '结束秒数，默认开始后 300 秒。': 'End time in seconds (default startSeconds + 300).',
+  '同一教学班的录像 id，多个用英文逗号分隔，最多 100 个。': 'Comma-separated recording IDs from the same teaching class (up to 100).',
+  '开课院系名称或关键词。': 'Offering department name or keyword.',
+  '是否为通识课。': 'Whether the course is a general education course.',
+  'sjtu_syllabi 返回的大纲编号。': 'Syllabus ID returned by syllabi.',
+  '教师姓名。': 'Instructor name.',
+  '页码，从 1 开始': 'Page number, starting at 1.',
+  '每页 1～50 条，默认 10 条': 'Items per page (1-50, default 10).',
+  '课程名或课程代码（最多 200 字）': 'Course name or course code (up to 200 chars).',
+  '教师 ID，与 list 互斥': 'Teacher ID; mutually exclusive with list.',
+  '个人课程列表：followed（关注）或 ignored（忽略），与 teacher_id 互斥': 'Personal list: followed or ignored; mutually exclusive with teacher_id.',
+  '院系名称，可先查询筛选项': 'Department name (check filter options first).',
+  '授课语言': 'Teaching language.',
+  '课程类别，多个用逗号分隔': 'Course categories, comma-separated.',
+  '面向年级，多个用逗号分隔': 'Target student years, comma-separated.',
+  '学分，非负数': 'Credits (non-negative number).',
+  '是否有评价': 'Whether the course has reviews.',
+  '排序字段：rating_score、rating_count 或 rating_avg': 'Sort field: rating_score, rating_count, or rating_avg.',
+  '是否按指定字段升序排列': 'Sort ascending by order_by.',
+  '统计周期：week 或 month': 'Statistics period: week or month.',
+  '返回 1～50 条，默认 10 条': 'Number of items to return (1-50, default 10).',
+  '选课社区课程 ID，正整数': 'jCourse course ID (positive integer).',
+  '教师姓名': 'Instructor name.',
+  '教师职称': 'Instructor academic title.',
+  '选课社区教师 ID，正整数': 'jCourse teacher ID (positive integer).',
+  '课程 ID，与 list 互斥': 'Course ID; mutually exclusive with list.',
+  'mine（我发表的）或 followed（关注课程），与 course_id 互斥': 'mine (my reviews) or followed (followed courses); mutually exclusive with course_id.',
+  '评价关键词': 'Review search keyword.',
+  '学期，取自评价筛选项': 'Semester value from review filter options.',
+  '评分，1～5 的整数': 'Rating integer from 1 to 5.',
+  '排序字段：like_count、created_at 或 updated_at': 'Sort field: like_count, created_at, or updated_at.',
+  '评价 ID，正整数': 'Review ID (positive integer).',
+  '0 普通，1 关注，2 忽略': 'Notification level: 0=normal, 1=followed, 2=ignored.',
+  '拟发表的完整评价正文': 'Full review body text to submit.',
+  '用户明确要求公开的成绩，默认不发送': 'Grade to publish only when explicitly requested by the user; omitted by default.',
+  '选课学期，取自社区学期标识': 'Enrollment semester from jCourse semester options.',
+  '1 赞同，-1 反对，0 撤票': 'Vote value: 1=upvote, -1=downvote, 0=clear vote.',
+  '社区学期标识，例如 2025-2026-1': 'jCourse semester identifier, e.g. 2025-2026-1.',
+  '社区选课记录 ID（取自 enrollments）': 'jCourse enrollment record ID from jcourse_enrollments.',
+  '水源主题 ID，正整数': 'Shuiyuan topic ID (positive integer).',
+  '已有本地目录的绝对路径，默认使用插件的 downloads 目录': 'Absolute path to an existing local directory; defaults to the plugin downloads directory.',
+  '搜索词，1～200 字': 'Search query (1-200 chars).',
+  '页码，从 1 开始，续查传 nextPage': 'Page number starting at 1; pass nextPage to continue.',
+  'latest（默认）、featured、category 或 tag': 'Feed kind: latest (default), featured, category, or tag.',
+  '分类 ID，仅用于 category': 'Category ID (only for kind=category).',
+  '标签名，最多 60 字，仅用于 tag': 'Tag name up to 60 chars (only for kind=tag).',
+  '页码，从 0 开始，续查传 nextPage': 'Zero-based page number; pass nextPage to continue.',
+  '定位到指定楼号附近，与 offset 互斥': 'Jump near a specific post number; mutually exclusive with offset.',
+  '从主题开头计算的楼层偏移量，续读传 nextOffset': 'Post offset from start of topic; pass nextOffset to continue.',
+  '逗号分隔的 1～50 个帖子 ID（例如 continuation.nextPostIds），请勿填楼号': 'Comma-separated 1-50 post IDs (e.g. continuation.nextPostIds), not post numbers.',
+  '完整正文，1～20000 字': 'Full post body (1-20000 chars).',
+  '要回复的楼号，省略则回复主题': 'Post number to reply to; omit to reply to the topic.',
+  '1～10 位收件人的水源用户名，逗号分隔，每个至多 60 字': 'Comma-separated Shuiyuan usernames of 1-10 recipients (max 60 chars each).',
+  '私信标题，1～255 字': 'Private message title (1-255 chars).',
+  '帖子 ID，取自楼层的 id 字段，请勿填楼号': 'Post ID from the post id field, not the post number.',
+  '文件夹 path，默认收件箱 INBOX': 'Mailbox folder path (default INBOX).',
+  '同步所有可选文件夹（跳过草稿箱、回收站），与 folder 互斥；默认 false': 'Sync all selectable folders (skipping Drafts/Trash); mutually exclusive with folder (default false).',
+  '强制实时查询服务器，用于查全文、历史或最新邮件': 'Force live IMAP server search for full body, history, or latest messages.',
+  '缓存查标题及可用预览；在线查邮件头或正文': 'Search keyword (cache matches subject/preview; live searches headers/body).',
+  '发件人姓名或邮箱关键词': 'Sender name or email keyword.',
+  '收件起始日 YYYY-MM-DD（含）': 'Inclusive start received date (YYYY-MM-DD).',
+  '收件截止日 YYYY-MM-DD（不含）': 'Exclusive end received date (YYYY-MM-DD).',
+  '是否只查未读，默认 false': 'Unread messages only (default false).',
+  '跳过的结果数，默认 0，可传上页 nextOffset': 'Number of results to skip (default 0; pass previous nextOffset).',
+  '每页 1–100 封，默认 30': 'Messages per page (1-100, default 30).',
+  '同一文件夹内的邮件 UID，由搜索返回': 'Message UID within the folder from mail_search.',
+  '搜索返回的 uidValidity，建议一并传回以防文件夹重建': 'uidValidity returned by mail_search (recommended to detect folder rebuilds).',
+  '跳过正文字符数，默认 0，可传上页 nextOffset': 'Body characters to skip (default 0; pass previous nextOffset).',
+  '本页最多返回 1–20000 个正文字符，默认 6000': 'Max body characters to return (1-20000, default 6000).',
+  '读取邮件返回的附件 part，例如 2 或 1.2': 'Attachment part ID from mail_read, e.g. 2 or 1.2.',
+  '收件人邮箱，多个用英文逗号分隔，不带姓名': 'Recipient email addresses, comma-separated without display names.',
+  '单行邮件主题': 'Single-line email subject.',
+  '完整纯文本正文': 'Full plain-text email body.',
+  '插件下载目录中的文件名或绝对路径，每行一个；发送前由用户核对': 'Filenames in plugin downloads dir or absolute paths, one per line; user verifies before sending.',
+  '相对目录路径，如 Dela/projects，省略时列出根目录': 'Relative directory path, e.g. courses/projects; omit for root.',
+  '从 1 开始': 'Starting at 1.',
+  '交大个人云盘内的相对路径，如 Dela/projects/report.pdf': 'Relative path inside SJTU Pan, e.g. courses/projects/report.pdf.',
+  '仅文件名，不含目录': 'Filename only, without directory.',
+  '标题、备注或课程名关键词，最多 500 字': 'Keyword matching title, notes, or course name (up to 500 chars).',
+  '起点（含），带时区的 ISO 8601 时间': 'Inclusive start time in ISO 8601 with timezone.',
+  '终点（不含），带时区的 ISO 8601 时间': 'Exclusive end time in ISO 8601 with timezone.',
+  '跳过的匹配条数，默认 0': 'Number of matching items to skip (default 0).',
+  '每页 1–100 条，默认 30': 'Items per page (1-100, default 30).',
+  '已有个人待办 UUID；新建时省略': 'Existing personal todo UUID; omit to create a new todo.',
+  '标题，1–200 字': 'Title (1-200 chars).',
+  '备注，最多 10000 字，传空字符串清除': 'Notes (up to 10000 chars); pass empty string to clear.',
+  'due 截止；span 上海同日时段，最晚到次日零点。时刻用带时区的 ISO 8601。allDay 为上海日期 YYYY-MM-DD，含结束日。传 null 清除。': 'Schedule: due timestamp, span (same Asia/Shanghai day up to next midnight) in ISO 8601 with timezone, allDay (inclusive YYYY-MM-DD), or null to clear.',
+  '是否已完成，新建默认 false': 'Completion status (default false for new todos).',
+  '日历颜色': 'Calendar color.',
+  '个人待办 UUID': 'Personal todo UUID.',
+};
+
+function localizeSchemaNode(node, en) {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((item) => localizeSchemaNode(item, en));
+  const out = { ...node };
+  if (en && typeof out.description === 'string') {
+    out.description = PARAM_DESCRIPTIONS_EN[out.description] ?? out.description;
+  }
+  if (out.properties && typeof out.properties === 'object') {
+    const props = {};
+    for (const [key, value] of Object.entries(out.properties)) {
+      props[key] = localizeSchemaNode(value, en);
+    }
+    out.properties = props;
+  }
+  if (out.items) out.items = localizeSchemaNode(out.items, en);
+  if (Array.isArray(out.oneOf)) out.oneOf = out.oneOf.map((branch) => localizeSchemaNode(branch, en));
+  if (Array.isArray(out.anyOf)) out.anyOf = out.anyOf.map((branch) => localizeSchemaNode(branch, en));
+  return out;
+}
+
+export function localizeParameters(parameters, lang = 'zh') {
+  const en = normalizeLang(lang) === 'en';
+  if (!parameters || typeof parameters !== 'object') return {};
+  const result = {};
+  for (const [key, value] of Object.entries(parameters)) {
+    result[key] = localizeSchemaNode(value, en);
+  }
+  return result;
+}
+
+function assertParamDescriptionsTranslated(spec, node) {
+  if (!node || typeof node !== 'object') return;
+  if (typeof node.description === 'string' && !Object.hasOwn(PARAM_DESCRIPTIONS_EN, node.description)) {
+    throw new Error(`dsh-sjtu catalog 缺少参数英文描述：${spec.name}（${node.description}）`);
+  }
+  if (node.properties && typeof node.properties === 'object') {
+    for (const value of Object.values(node.properties)) assertParamDescriptionsTranslated(spec, value);
+  }
+  if (node.items) assertParamDescriptionsTranslated(spec, node.items);
+  if (Array.isArray(node.oneOf)) {
+    for (const branch of node.oneOf) assertParamDescriptionsTranslated(spec, branch);
+  }
+  if (Array.isArray(node.anyOf)) {
+    for (const branch of node.anyOf) assertParamDescriptionsTranslated(spec, branch);
+  }
+}
+
 export function describeOperation(entry, { schema = false, lang = 'zh' } = {}) {
+  const conditionalApproval = !entry.approval && Object.hasOwn(entry.spec.parameters ?? {}, 'directory');
   const base = {
     op: entry.op,
     domain: entry.domain,
     description: operationDescription(entry, lang),
     usage: formatSignature(entry, lang),
     approval: entry.approval,
+    ...(conditionalApproval ? { conditionalApproval: true, approvalWhen: 'directory' } : {}),
     concurrencySafe: entry.concurrencySafe,
   };
-  if (schema) return { ...base, parameters: entry.spec.parameters ?? {} };
+  if (schema) {
+    return {
+      ...base,
+      parameters: localizeParameters(entry.spec.helpParameters ?? entry.spec.parameters ?? {}, lang),
+    };
+  }
   return base;
 }
 
@@ -535,6 +739,9 @@ export function buildCatalog(rawEntries) {
     const domain = STANDALONE_OP_DOMAIN[op];
     if (!domain) throw new Error(`dsh-sjtu catalog 缺少操作域映射：${spec.name}（op=${op}）`);
     if (!OP_DESCRIPTIONS_EN[op]) throw new Error(`dsh-sjtu catalog 缺少英文描述：${spec.name}（op=${op}）`);
+    for (const value of Object.values(spec.helpParameters ?? spec.parameters ?? {})) {
+      assertParamDescriptionsTranslated(spec, value);
+    }
     const mutates = approval || LOCAL_MUTATING_OPS.has(op);
     return {
       op,

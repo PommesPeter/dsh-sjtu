@@ -245,3 +245,311 @@ test('教务处：按真实下页地址读取静态、动态和外部文章，�
     /未能读取/,
   );
 });
+
+test('Canvas 跨课作业支持受限并发、稳定排序与短时分页快照，不缓存失败结果', async () => {
+  const { createCanvasActivityCache } = await import('../services/canvas-api.mjs');
+  const cache = createCanvasActivityCache({ ttlMs: 30_000, maxEntries: 4 });
+  const courseList = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: `C${i + 1}` }));
+  let courseCalls = 0;
+  let assignCalls = 0;
+  let active = 0;
+  let maxActive = 0;
+  let fail429 = false;
+  const io = mock(async (url) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') {
+      courseCalls++;
+      return json(courseList);
+    }
+    if (fail429) return new Response(null, { status: 429 });
+    assignCalls++;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((r) => {
+      setTimeout(r, 8);
+    });
+    active--;
+    const cid = Number(path.split('/')[1]);
+    return json([
+      {
+        id: cid * 100 + 1,
+        name: `HW-${cid}`,
+        due_at: '2026-12-01T00:00:00Z',
+        submission: { workflow_state: 'unsubmitted' },
+      },
+    ]);
+  });
+  io.account = () => 'canvas-user-a';
+  io.canvasActivityCache = cache;
+
+  // Page 1 (offset 0) is live with bounded concurrency <= 4
+  const p1 = await run('canvas_assignments', { offset: 0, limit: 5 }, io);
+  assert.equal(p1.total, 12);
+  assert.equal(courseCalls, 1);
+  assert.equal(assignCalls, 12);
+  assert(maxActive > 1 && maxActive <= 4, `expected concurrency in 2..4, got ${maxActive}`);
+  // Deterministic tie-break order by courseId
+  assert.deepEqual(
+    p1.items.map((x) => x.courseId),
+    [1, 2, 3, 4, 5],
+  );
+
+  // Page 2 & 3 reuse snapshot -> 0 extra API calls
+  const p2 = await run('canvas_assignments', { offset: 5, limit: 5 }, io);
+  const p3 = await run('canvas_assignments', { offset: 10, limit: 5 }, io);
+  assert.deepEqual(p2.items.map((x) => x.courseId), [6, 7, 8, 9, 10]);
+  assert.deepEqual(p3.items.map((x) => x.courseId), [11, 12]);
+  assert.equal(courseCalls, 1);
+  assert.equal(assignCalls, 12);
+
+  // offset=0 always fetches live; 429 error is NOT cached
+  fail429 = true;
+  await assert.rejects(run('canvas_assignments', { offset: 0, limit: 5 }, io), /429/);
+  fail429 = false;
+  // Clearing cache invalidates snapshot
+  cache.clear();
+  const afterClear = await run('canvas_assignments', { offset: 5, limit: 5 }, io);
+  assert.equal(afterClear.items.length, 5);
+  assert.equal(courseCalls, 3);
+  assert.equal(assignCalls, 24);
+});
+
+test('Canvas 403 不入分页快照、慢旧响应不覆盖新快照、批量 401/429 通过 batchSignal 中止同批 fetch', async () => {
+  const { createCanvasActivityCache } = await import('../services/canvas-api.mjs');
+  const { createIO, settings } = await import('../runtime.mjs');
+
+  // 1) 403 unavailableCourses is NOT cached; recovery exposes the course on next offset call
+  const cache = createCanvasActivityCache({ ttlMs: 30_000, maxEntries: 4 });
+  let course2Forbidden = true;
+  let hits = 0;
+  const io = mock(async (url) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') return json([{ id: 1, name: 'C1' }, { id: 2, name: 'C2' }]);
+    hits++;
+    if (path === 'courses/2/assignments' && course2Forbidden) return new Response(null, { status: 403 });
+    const cid = Number(path.split('/')[1]);
+    return json([
+      {
+        id: cid * 100 + 1,
+        name: `HW-${cid}`,
+        due_at: '2026-12-01T00:00:00Z',
+        submission: { workflow_state: 'unsubmitted' },
+      },
+    ]);
+  });
+  io.account = () => 'canvas-r5';
+  io.canvasActivityCache = cache;
+
+  const partial = await run('canvas_assignments', { offset: 0, limit: 1 }, io);
+  assert.equal(partial.total, 1);
+  assert.deepEqual(partial.unavailableCourses, [2]);
+  course2Forbidden = false;
+  const recovered = await run('canvas_assignments', { offset: 1, limit: 1 }, io);
+  assert.equal(recovered.total, 2);
+  assert.deepEqual(recovered.items.map((x) => x.courseId), [2]);
+  assert(hits > 2, '403 result must not be reused from snapshot');
+
+  // 2) Concurrent same-filter page 1: older slow request MUST NOT overwrite newer snapshot
+  cache.clear();
+  let seq = 0;
+  const slowOld = Promise.withResolvers();
+  const raceIO = mock(async (url) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') return json([{ id: 1, name: 'C1' }, { id: 2, name: 'C2' }]);
+    const reqNum = ++seq;
+    const isOld = reqNum <= 2;
+    const label = isOld ? 'OLD' : 'NEW';
+    if (isOld) await slowOld.promise;
+    const cid = Number(path.split('/')[1]);
+    return json([
+      {
+        id: cid,
+        name: `${label}-${cid}`,
+        due_at: '2026-12-01T00:00:00Z',
+        submission: { workflow_state: 'unsubmitted' },
+      },
+    ]);
+  });
+  raceIO.account = () => 'canvas-r5';
+  raceIO.canvasActivityCache = cache;
+
+  const pOld = run('canvas_assignments', { offset: 0, limit: 1 }, raceIO);
+  await new Promise((r) => {
+    setImmediate(r);
+  });
+  const pNew = await run('canvas_assignments', { offset: 0, limit: 1 }, raceIO);
+  assert.equal(pNew.items[0].title, 'NEW-1');
+  slowOld.resolve();
+  await pOld;
+  const p2 = await run('canvas_assignments', { offset: 1, limit: 1 }, raceIO);
+  assert.equal(p2.items[0].title, 'NEW-2');
+
+  // 3) Failing fresh page 1 evicts previous snapshot
+  const failIO = mock(async () => new Response(null, { status: 429 }));
+  failIO.account = () => 'canvas-r5';
+  failIO.canvasActivityCache = cache;
+  await assert.rejects(run('canvas_assignments', { offset: 0, limit: 1 }, failIO), /429/);
+  const hitsBefore = hits;
+  await run('canvas_assignments', { offset: 1, limit: 1 }, io);
+  assert(hits > hitsBefore, 'failed page 1 must evict stale snapshot');
+
+  // 4) Real createIO: batch failure (429) actually aborts sibling in-flight fetch via batchSignal
+  let siblingAborted = false;
+  const abortStarted = Promise.withResolvers();
+  const config = settings({ read: () => ({}) }, { SJTU_CANVAS_TOKEN: 'tok-r5' });
+  const realIO = createIO(new AbortController().signal, config, undefined, async (url, init) => {
+    const path = new URL(url).pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') {
+      return json([
+        { id: 1, name: 'C1' },
+        { id: 2, name: 'C2' },
+      ]);
+    }
+    if (path === 'courses/1/assignments') {
+      abortStarted.resolve();
+      return new Promise((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          siblingAborted = true;
+          reject(init.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }
+    await abortStarted.promise;
+    return new Response(null, { status: 429 });
+  });
+  await assert.rejects(run('canvas_assignments', { offset: 0, limit: 2 }, realIO), /429/);
+  assert.equal(siblingAborted, true);
+});
+
+test('Canvas latestTokens 按 ticket 身份释放，50 种筛选后无泄漏且并发失败不误删新任务', async () => {
+  const { createCanvasActivityCache } = await import('../services/canvas-api.mjs');
+  const cache = createCanvasActivityCache({ ttlMs: 30_000, maxEntries: 4, maxItems: 3 });
+
+  let mode = 'ok';
+  const io = mock(async (url, init) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') return json([{ id: 1, name: 'C1' }]);
+    if (mode === '403') return new Response(null, { status: 403 });
+    if (mode === '429') return new Response(null, { status: 429 });
+    if (mode === 'abort') {
+      init?.signal?.throwIfAborted?.();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (mode === 'oversize') {
+      return json(
+        Array.from({ length: 5 }, (_, i) => ({
+          id: i + 1,
+          name: `HW-${i}`,
+          due_at: '2026-12-01T00:00:00Z',
+          submission: { workflow_state: 'unsubmitted' },
+        })),
+      );
+    }
+    return json([
+      {
+        id: 1,
+        name: 'HW-1',
+        due_at: '2026-12-01T00:00:00Z',
+        submission: { workflow_state: 'unsubmitted' },
+      },
+    ]);
+  });
+  io.account = () => 'canvas-tokens';
+  io.canvasActivityCache = cache;
+
+  // 50 distinct filter keys across ok / 403 / 429 / abort / oversize must leave pendingSize === 0
+  const modes = ['ok', '403', '429', 'abort', 'oversize'];
+  for (let i = 0; i < 50; i++) {
+    mode = modes[i % modes.length];
+    const query = `filter-${i}`;
+    if (mode === '429' || mode === 'abort') {
+      await assert.rejects(run('canvas_assignments', { query, offset: 0, limit: 10 }, io));
+    } else {
+      await run('canvas_assignments', { query, offset: 0, limit: 10 }, io);
+    }
+  }
+  assert.equal(cache.pendingSize, 0);
+
+  // Concurrent same-filter race: t1 fails first -> t2 still commits cleanly
+  const gate1 = Promise.withResolvers();
+  const gate2 = Promise.withResolvers();
+  let call = 0;
+  const raceIO = mock(async (url) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') return json([{ id: 1, name: 'C1' }]);
+    const n = ++call;
+    if (n === 1) {
+      await gate1.promise;
+      return new Response(null, { status: 429 });
+    }
+    await gate2.promise;
+    return json([
+      {
+        id: 20,
+        name: 'RACE-OK',
+        due_at: '2026-12-01T00:00:00Z',
+        submission: { workflow_state: 'unsubmitted' },
+      },
+    ]);
+  });
+  raceIO.account = () => 'canvas-tokens';
+  raceIO.canvasActivityCache = cache;
+
+  const t1 = run('canvas_assignments', { query: 'race', offset: 0, limit: 1 }, raceIO);
+  await new Promise((r) => {
+    setImmediate(r);
+  });
+  const t2 = run('canvas_assignments', { query: 'race', offset: 0, limit: 1 }, raceIO);
+  await new Promise((r) => {
+    setImmediate(r);
+  });
+  gate1.resolve();
+  await assert.rejects(t1, /429/);
+  gate2.resolve();
+  await t2;
+  assert.equal(cache.pendingSize, 0);
+  // Offset 1 hits committed t2 snapshot (0 extra calls)
+  const before = call;
+  const cachedPage = await run('canvas_assignments', { query: 'race', offset: 1, limit: 1 }, raceIO);
+  assert.equal(cachedPage.total, 1);
+  assert.equal(call, before);
+
+  // t3 starts, t4 starts, t4 fails first -> t3 arriving late cannot commit stale data
+  const g3 = Promise.withResolvers();
+  const g4 = Promise.withResolvers();
+  let call2 = 0;
+  const raceIO2 = mock(async (url) => {
+    const path = url.pathname.replace(/^\/api\/v1\//, '');
+    if (path === 'courses') return json([{ id: 1, name: 'C1' }]);
+    const n = ++call2;
+    if (n === 1) {
+      await g3.promise;
+      return json([
+        {
+          id: 30,
+          name: 'STALE',
+          due_at: '2026-12-01T00:00:00Z',
+          submission: { workflow_state: 'unsubmitted' },
+        },
+      ]);
+    }
+    await g4.promise;
+    return new Response(null, { status: 429 });
+  });
+  raceIO2.account = () => 'canvas-tokens';
+  raceIO2.canvasActivityCache = cache;
+  const t3 = run('canvas_assignments', { query: 'race2', offset: 0, limit: 1 }, raceIO2);
+  await new Promise((r) => {
+    setImmediate(r);
+  });
+  const t4 = run('canvas_assignments', { query: 'race2', offset: 0, limit: 1 }, raceIO2);
+  await new Promise((r) => {
+    setImmediate(r);
+  });
+  g4.resolve();
+  await assert.rejects(t4, /429/);
+  g3.resolve();
+  await t3;
+  assert.equal(cache.pendingSize, 0);
+  assert.equal(cache.get('canvas-tokens', JSON.stringify(['a', '', 'race2', '', '', '', ''])), null);
+});

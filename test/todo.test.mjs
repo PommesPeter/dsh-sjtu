@@ -109,3 +109,69 @@ test('Canvas cache merges before filtering and paging, remains read-only and is 
   await assert.rejects(remove({ id }, withCache), /只读/);
   assert.equal((await query({}, io)).total, 1);
 });
+
+test('query_todos propagates Canvas unsynced, partial-failure and healthy syncedAt metadata', async (t) => {
+  const io = await fixture(t);
+  await save({ title: '本地事项' }, io);
+
+  // Array-only legacy fallback stays compatible
+  const legacy = await query({}, { ...io, cachedAssignments: async () => [] });
+  assert.equal(legacy.total, 1);
+  assert.equal(legacy.canvas.configured, false);
+  assert.equal(legacy.coverage.complete, true);
+
+  // Canvas configured but unsynced
+  const unsynced = await query({}, {
+    ...io,
+    cachedAssignmentsState: async () => ({ configured: true, syncedAt: null, error: null, items: [] }),
+  });
+  assert.equal(unsynced.canvas.configured, true);
+  assert.equal(unsynced.canvas.syncedAt, null);
+  assert.equal(unsynced.canvas.complete, false);
+  assert.equal(unsynced.coverage.complete, false);
+  assert.match(unsynced.coverage.warnings[0], /尚未同步/);
+
+  // Canvas partial failure with syncedAt
+  const syncedAt = '2026-12-01T08:00:00.000Z';
+  const partial = await query({}, {
+    ...io,
+    cachedAssignmentsState: async () => ({
+      configured: true,
+      syncedAt,
+      error: '课程 4 作业获取失败，保留已有缓存。',
+      items: [],
+    }),
+  });
+  assert.equal(partial.canvas.syncedAt, syncedAt);
+  assert.equal(partial.canvas.complete, false);
+  assert.match(partial.canvas.error, /4/);
+  assert.equal(partial.coverage.complete, false);
+
+  // Canvas healthy
+  const healthy = await query({}, {
+    ...io,
+    cachedAssignmentsState: async () => ({ configured: true, syncedAt, error: null, items: [] }),
+  });
+  assert.equal(healthy.canvas.syncedAt, syncedAt);
+  assert.equal(healthy.canvas.complete, true);
+  assert.equal(healthy.coverage.complete, true);
+
+  // Legacy io.cachedAssignments with non-enumerable CANVAS_CACHE_META preserves failure info
+  const { CANVAS_CACHE_META } = await import('../services/canvas-cache.mjs');
+  const legacyItems = [];
+  Object.defineProperty(legacyItems, CANVAS_CACHE_META, {
+    value: {
+      configured: true,
+      syncedAt,
+      error: '课程 4、7 作业获取失败，保留已有缓存。',
+      failedCourses: [4, 7],
+    },
+    enumerable: false,
+  });
+  const legacyMeta = await query({}, { ...io, cachedAssignments: async () => legacyItems });
+  assert.equal(legacyMeta.canvas.configured, true);
+  assert.equal(legacyMeta.canvas.syncedAt, syncedAt);
+  assert.deepEqual(legacyMeta.canvas.failedCourses, [4, 7]);
+  assert.equal(legacyMeta.canvas.complete, false);
+  assert.equal(legacyMeta.coverage.complete, false);
+});

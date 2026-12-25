@@ -1,13 +1,28 @@
 import { load } from 'cheerio/slim';
 import { z } from 'zod';
 
-export const id = z.int().positive();
+export const id = z.int().min(1);
 export const text = z.string().trim().min(1).max(200);
+
+const HELP_SCHEMA_KEYS = [
+  'enum',
+  'const',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'default',
+];
 
 // Keep the tool signature and the restrictions on URL/query arguments in sync.
 export function tool(name, description, fields, execute) {
   const schema = z.strictObject(fields);
+  const input = z.toJSONSchema(schema, { io: 'input' });
   const parameters = {};
+  const helpParameters = {};
   for (const [key, field] of Object.entries(fields)) {
     const required = !field.isOptional();
     const value = required ? field : field.unwrap();
@@ -16,11 +31,22 @@ export function tool(name, description, fields, execute) {
       description: field.description,
       ...(required ? { required: true } : {}),
     };
+    const jsonField = input.properties?.[key] ?? {};
+    const rich = {
+      type: jsonField.type ?? (value.type === 'enum' ? 'string' : value.type),
+      description: field.description,
+      ...(required ? { required: true } : {}),
+    };
+    for (const k of HELP_SCHEMA_KEYS) {
+      if (jsonField[k] !== undefined) rich[k] = jsonField[k];
+    }
+    helpParameters[key] = rich;
   }
   return {
     name: `sjtu_${name}`,
     description,
     parameters,
+    helpParameters,
     async run(args, io) {
       const parsed = schema.safeParse(args);
       if (!parsed.success) {

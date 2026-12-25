@@ -13,7 +13,8 @@ import {
 } from './canvas-api.mjs';
 import jwc from './canvas-jwc.mjs';
 import cache from './canvas-cache.mjs';
-export { cachedAssignments } from './canvas-cache.mjs';
+export { CANVAS_CACHE_META, cachedAssignments, cachedAssignmentsState } from './canvas-cache.mjs';
+export { createCanvasActivityCache } from './canvas-api.mjs';
 
 export default [
   {

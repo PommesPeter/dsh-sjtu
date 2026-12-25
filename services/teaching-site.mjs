@@ -26,6 +26,7 @@ export function semesterParams(semester) {
 const descriptions = {
   semester: '学期，如 2025-2026-1，末位 1 秋、2 春、3 夏。',
   semesterStart: '第一教学周的日期，YYYY-MM-DD；可手动补充或校正学校返回的开学日期。',
+  resetSemesterStart: '设为 true 可清除人工校正的开学日期，恢复使用学校接口自动推断。',
   source: '课表来源：undergraduate 本科、graduate 研究生，默认 auto（本科课表为空时查研究生）。',
   startDate: '上海时区起始日期（含），YYYY-MM-DD，与 endDate 同用。',
   endDate: '上海时区结束日期（含），YYYY-MM-DD，与 startDate 同用。',
@@ -62,20 +63,45 @@ const descriptions = {
 };
 
 // Generate dsh's parameter descriptors from the same schema used at invocation.
+const HELP_SCHEMA_KEYS = [
+  'enum',
+  'const',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'default',
+];
+
 export function tool(name, description, schema, execute) {
   const input = z.toJSONSchema(schema, { io: 'input' });
   const parameters = {};
+  const helpParameters = {};
   for (const [key, field] of Object.entries(input.properties)) {
+    const required = Boolean(input.required?.includes(key));
     parameters[key] = {
       type: field.type === 'integer' ? 'number' : field.type,
       description: descriptions[key],
-      ...(input.required?.includes(key) ? { required: true } : {}),
+      ...(required ? { required: true } : {}),
     };
+    const rich = {
+      type: field.type,
+      description: descriptions[key],
+      ...(required ? { required: true } : {}),
+    };
+    for (const k of HELP_SCHEMA_KEYS) {
+      if (field[k] !== undefined) rich[k] = field[k];
+    }
+    helpParameters[key] = rich;
   }
   return {
     name: `sjtu_${name}`,
     description,
     parameters,
+    helpParameters,
     async run(args, io) {
       const parsed = schema.safeParse(args);
       if (!parsed.success) {

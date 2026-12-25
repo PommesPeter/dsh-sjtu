@@ -5,7 +5,7 @@
 <p><a href="README.md"><b>简体中文</b></a> · <a href="README.en.md">English</a></p>
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-1.7.3-4f8cff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.7.4-4f8cff?style=flat-square">
   <img alt="DSH" src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-1f6feb?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-2ea44f?style=flat-square"></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Node.js-ESM-f7df1e?style=flat-square">
@@ -19,7 +19,7 @@
 | --- | --- |
 | 仓库 | <https://github.com/PommesPeter/dsh-sjtu> |
 | 插件入口 | `设置 → 交大账号`、`/sjtu` 命令、`sjtu` 工具 |
-| 当前版本 | `1.7.3` |
+| 当前版本 | `1.7.4` |
 | 运行要求 | `DeepSeek Harness >=0.3.0-rc.4 <0.4.0` · `Node.js ^24.22.3 \|\| >=26.13.1` |
 | 许可协议 | GPL-3.0-or-later |
 
@@ -39,8 +39,8 @@
 1. 打开 DeepSeek Harness，进入侧栏 **插件** 页面。
 2. 点击 **添加插件** → **安装第三方插件**。
 3. 输入以下任意一种官方支持的安装来源，确认后完成安装：
-   - **GitHub 仓库**：`https://github.com/PommesPeter/dsh-sjtu` 或 `github:PommesPeter/dsh-sjtu#v1.7.3`（纯 Node.js ESM，无需构建脚本）
-   - **本地 `.tgz` 安装包**：`/path/to/dsh-sjtu-1.7.3.tgz`
+   - **GitHub 仓库**：`https://github.com/PommesPeter/dsh-sjtu` 或 `github:PommesPeter/dsh-sjtu#v1.7.4`（纯 Node.js ESM，无需构建脚本）
+   - **本地 `.tgz` 安装包**：`/path/to/dsh-sjtu-1.7.4.tgz`
    - **本地仓库目录**：`/path/to/dsh-sjtu`
 
 > 若目标 GitHub 仓库为私有仓库，需要本机具备 Git/SSH 读取权限，或改用本地 `.tgz` / 克隆目录安装。插件页升级第三方插件时，请先**卸载**旧版本，再安装新版本。
@@ -49,10 +49,10 @@
 
 ```bash
 # 从 GitHub 标签安装（推荐锁定版本）
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.3
+dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.4
 
 # 或从本地 .tgz 安装包安装
-dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.4.tgz
 
 # 或从本地克隆目录安装
 dsh plugin --profile web add ./dsh-sjtu
@@ -101,10 +101,10 @@ dsh plugin --profile web remove dsh-sjtu
 - “对比这门课的官方大纲和 jCourse 近两年的评价，分开列出学校要求和学生反馈。”
 - “找出本月教务办发来的邮件，拟一封回复草稿给我审阅。”
 
-- **课表缓存**：`online_schedule` 与 `graduate_schedule` 查实时数据；`sync_schedule` 写入本地 SQLite 后可用 `query_schedule` 按 `Asia/Shanghai` 日期查询（无法推断学期首日时可传 `semesterStart`）。
-- **Canvas 缓存**：支持实时查询，也可通过 `refresh_canvas_courses`、`refresh_assignments` 同步本地 SQLite，并用 `get_canvas_status` 查看状态。
-- **课堂视频加速**：已绑定 Canvas 令牌时，优先走纯 HTTP Canvas LTI 快速续期 `v.sjtu.edu.cn` 会话（失败自动回退 Playwright），并结合内存 `classroomCache` 与并行分页拉取。
-- **邮箱内存索引**：同步时每夹缓存最近 300 个 UID 元数据（最近 30 封生成预览）；历史全文或实时查询请传 `online: true`。预设 `mail.sjtu.edu.cn`（IMAP/TLS 993、SMTP/TLS 465）。
+- **课表缓存**：`online_schedule` 与 `graduate_schedule` 查实时数据；`sync_schedule` 写入本地 SQLite 后可用 `query_schedule` 按 `Asia/Shanghai` 日期查询。跳节如 `1,3` 按离散节次展开；实践课 `sjkList` 或不规则周次会在 `coverage.warnings` 标为不完整；人工校正的 `semesterStart` 按 `(账号, 学期, 来源)` 保留，可用 `resetSemesterStart: true` 重设。
+- **Canvas 并发与缓存**：跨课实时作业/公告采用受限并发（最多 4）、稳定排序与短时分页快照（第 1 页始终实时，后续 `offset` 复用，换号/重连/刷新/销毁失效，不缓存失败）；离线索引支持 `refresh_canvas_courses`、`refresh_assignments`（自动恢复重新激活的归档课程），并向 `query_todos` 与 `/sjtu todos` 透传同步状态。
+- **课堂视频加速与防护**：已绑定 Canvas 令牌时优先通过纯 HTTP Canvas LTI 续期 `v.sjtu.edu.cn` 会话（断开或更换 Canvas 会清理关联会话与缓存）；在途请求与同站点 SSO 支持按等待者独立取消，分页设有页数/记录上限与重复页检测，文稿分页按 Unicode 码点切片避免拆开表情。
+- **邮箱两阶段索引与草稿绑定**：同步时先发布最近 300 个 UID 的标题快照（并发搜索直接命中内存不另建连接），再在时间预算内补齐最多 30 封预览；历史全文或实时查询请传 `online: true`。预设 `mail.sjtu.edu.cn`（IMAP/TLS 993、SMTP/TLS 465）。创建草稿时记录所属邮箱，切换邮箱后阻止误发（旧草稿仍保留人工审阅确认）。
 
 </details>
 
@@ -136,11 +136,11 @@ dsh plugin --profile web remove dsh-sjtu
 | `SJTU_WEB_STORE` | `keyring` | 凭据存储：`keyring`（系统钥匙串）、`memory`（仅内存）或 `server`（外部密钥） |
 | `SJTU_VAULT_KEY` | *(未设置)* | `server` 模式必填：32 字节 Base64 密钥，读取后从 `process.env` 清除 |
 | `SJTU_BROWSER` | 自动检测 | 指定登录浏览器通道（如 `chrome`、`msedge`） |
-| `SJTU_*` 凭据变量 | *(未设置)* | 如 `SJTU_CANVAS_TOKEN`，覆盖凭据库并标记为外部托管 |
+| `SJTU_*` 凭据变量 | *(未设置)* | 如 `SJTU_CANVAS_TOKEN`，按服务成组托管并覆盖凭据库（邮箱与水源的成对变量仅设其一时不会混用旧库值） |
 
-- **凭据存储**：`keyring` 模式将随机 32 字节主密钥存入系统钥匙串（`dsh-sjtu` / `vault-v1`），凭据加密存于 `~/.dsh-sjtu/accounts.bin`（`0600`）；`memory` 仅存进程内存；`server` 独立持久化至 `~/.dsh-sjtu/web/accounts.bin`。
-- **缓存与数据**：`~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite`、`downloads/`、`drafts/` 为明文并按账号隔离，断开连接不会自动删除；`mailCache` 与 `classroomCache` 仅在内存中，断开或退出即清空。
-- **审批与发信**：在线写入、个人待办增删改与自定义目录导出均须 DSH 单次审批；模型只能用 `mail_draft` 保存纯文本草稿，实际发送须在终端运行 `send <draftId>` 确认；云盘上传仅限下载目录内的普通文件。
+- **凭据存储**：`keyring` 模式将随机 32 字节主密钥存入系统钥匙串（`dsh-sjtu` / `vault-v1`），凭据与跨进程绑定代次加密存于 `~/.dsh-sjtu/accounts.bin`（`0600`），写入使用文件锁保护存活进程锁；`memory` 仅存进程内存（CLI 不可见）；`server` 独立持久化至 `~/.dsh-sjtu/web/accounts.bin`（CLI 与 Web 共用）。邮箱（`SJTU_MAIL_USER` + `SJTU_MAIL_PASSWORD`）与水源（`SJTU_SHUIYUAN_KEY` + `SJTU_SHUIYUAN_CLIENT_ID`）环境变量按服务成组托管，缺项时会明确提示且不会与凭据库混用；通过 Web 或 CLI 切换/断开 Canvas 会同步清理已持久化的 `v.sjtu.edu.cn` 课堂会话 Cookie。
+- **缓存与数据**：`~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite` 按账号隔离；`todos.sqlite`、`downloads/`、`drafts/` 为本机共享明文（邮件草稿记录创建邮箱），断开连接不会自动删除；`mailCache`、`classroomCache` 与 Canvas 分页快照仅在内存中，断开或退出即清空。
+- **审批与发信**：在线写入、个人待办增删改与自定义目录导出均须 DSH 单次审批（提示不输出密钥摘要，冻结嵌套参数快照、绑定账号与跨进程代次，课堂审批含 Canvas 依赖，上传校验审批前后文件一致）；模型只能用 `mail_draft` 保存纯文本草稿，实际发送须在终端运行 `send <draftId>` 确认；云盘上传仅限下载目录内的普通文件，下载拒绝 `206`、长度不符与登录页。
 - **运行边界**：交互式 jAccount 窗口只在运行 DSH 的图形桌面本机弹出，无桌面远程服务器无法向访问者电脑弹窗；部分教务原文与校园接口需校内网或 VPN；jCourse 修读记录不代表正式选退课。
 - **隐私提醒**：请仅在可信个人 DSH 实例中启用，勿将密码、令牌或 Cookie 粘贴进对话；工具返回内容会进入会话上下文并可能发送给所配置的模型提供商。
 
@@ -185,10 +185,11 @@ npm pack --dry-run
 源码为纯 Node.js ESM，无需构建编译；自动化测试使用模拟账号与响应，无需真实校园凭据。
 
 <details>
-<summary>展开查看版本变更记录（1.6.0 – 1.7.3）</summary>
+<summary>展开查看版本变更记录（1.6.0 – 1.7.4）</summary>
 
 | 版本 | 要点 |
 | --- | --- |
+| `1.7.4` | 修复审批期间换号、凭据并发写入和课表缓存问题。加快 Canvas 翻页和邮件同步，补齐中英文参数说明，改进云盘上传校验 |
 | `1.7.3` | 修复 `accounts.html` 启动时因 `state` 声明顺序导致的 TDZ `ReferenceError` 卡住问题，并补充启动与语言切换测试 |
 | `1.7.2` | 新增中英双语自动跟随（`locale.preference` / `SJTU_LOCALE`），覆盖宿主、技能、命令、设置界面与详情文档 |
 | `1.7.1` | 升级为 `compact` 渐进披露架构（1 个 `sjtu` 工具 + 9 个 `sjtu-*` 技能），新增纯 HTTP Canvas LTI 课堂视频续期与 `classroomCache` 内存缓存 |

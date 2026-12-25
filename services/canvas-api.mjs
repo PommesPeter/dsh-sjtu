@@ -30,9 +30,13 @@ function checkId(id, io) {
   return id;
 }
 
-async function request(io, url, redirect = 'error') {
+async function request(io, url, redirect = 'error', signal) {
   if (url.origin !== origin || url.username || url.password) io.fail('Canvas 地址无效。');
-  return io.fetch(url.href, { headers: { Authorization: `Bearer ${io.secret('CANVAS_TOKEN')}` }, redirect });
+  return io.fetch(url.href, {
+    headers: { Authorization: `Bearer ${io.secret('CANVAS_TOKEN')}` },
+    redirect,
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export const authError =
@@ -50,17 +54,18 @@ async function detail(io, path) {
 }
 
 // Canvas 用 Link 提供不透明分页参数；只允许继续同一个接口。
-async function list(io, path, onUnavailable) {
+async function list(io, path, onUnavailable, signal) {
   let url = new URL(path, root);
   url.searchParams.set('per_page', '100');
   const endpoint = url.pathname;
   const seen = new Set();
   const rows = [];
   while (url) {
+    signal?.throwIfAborted();
     if (url.pathname !== endpoint || seen.has(url.href) || seen.size >= 100)
       io.fail('Canvas 分页地址无效或过多。');
     seen.add(url.href);
-    const response = await request(io, url);
+    const response = await request(io, url, 'error', signal);
     if (onUnavailable && [403, 404].includes(response.status)) {
       await response.body?.cancel();
       onUnavailable();
@@ -76,8 +81,8 @@ async function list(io, path, onUnavailable) {
   return rows;
 }
 
-async function courses(io, active, withArchive = false) {
-  const rows = await list(io, `courses?include[]=term${active ? '&enrollment_state=active' : ''}`);
+async function courses(io, active, withArchive = false, signal) {
+  const rows = await list(io, `courses?include[]=term${active ? '&enrollment_state=active' : ''}`, undefined, signal);
   const unique = new Map(rows.map((course) => [course.id, course]));
   return [...unique.values()]
     .filter((c) => validId(c.id))
@@ -88,7 +93,11 @@ async function courses(io, active, withArchive = false) {
       term: c.term?.name || '',
       url: `${origin}/courses/${c.id}`,
       ...(withArchive
-        ? { archived: c.archived === true || ['completed', 'deleted'].includes(c.workflow_state) }
+        ? (() => {
+            const isArchived = c.archived === true || ['completed', 'deleted'].includes(c.workflow_state);
+            const explicitActive = !isArchived && (c.archived === false || c.workflow_state === 'available');
+            return { archived: isArchived, explicitActive };
+          })()
         : {}),
     }));
 }
@@ -140,45 +149,179 @@ export function assignmentFilter(args, io) {
 
 export const byDue = (a, b) => Date.parse(a.dueAt || '9999-12-31') - Date.parse(b.dueAt || '9999-12-31');
 
+export function createCanvasActivityCache({ ttlMs = 30_000, maxEntries = 8, maxItems = 2000 } = {}) {
+  let accountId = null;
+  let epoch = 0;
+  const entries = new Map();
+  const latestTokens = new Map();
+  function clear() {
+    epoch += 1;
+    entries.clear();
+    latestTokens.clear();
+    accountId = null;
+  }
+  function ensureAccount(nextAccount) {
+    if (accountId !== nextAccount) {
+      epoch += 1;
+      entries.clear();
+      latestTokens.clear();
+      accountId = nextAccount;
+    }
+  }
+  return {
+    clear,
+    begin(owner, key) {
+      if (!owner) return null;
+      ensureAccount(owner);
+      // Drop any stale entry immediately so a failed/aborted fresh fetch never leaves old pages.
+      entries.delete(key);
+      const token = Symbol('canvas-activity');
+      latestTokens.set(key, token);
+      return { epoch, owner, key, token };
+    },
+    get(owner, key) {
+      if (!owner) return null;
+      ensureAccount(owner);
+      const hit = entries.get(key);
+      if (!hit) return null;
+      if (Date.now() >= hit.expiresAt) {
+        entries.delete(key);
+        return null;
+      }
+      entries.delete(key);
+      entries.set(key, hit);
+      return hit;
+    },
+    get pendingSize() {
+      return latestTokens.size;
+    },
+    release(ticket) {
+      if (!ticket?.owner) return;
+      if (epoch !== ticket.epoch || accountId !== ticket.owner) return;
+      if (latestTokens.get(ticket.key) === ticket.token) {
+        latestTokens.delete(ticket.key);
+      }
+    },
+    commit(ticket, value) {
+      if (!ticket?.owner) return false;
+      if (epoch !== ticket.epoch || accountId !== ticket.owner) return false;
+      if (latestTokens.get(ticket.key) !== ticket.token) return false;
+      latestTokens.delete(ticket.key);
+      if (value.unavailableCourses?.length > 0) return false;
+      if (value.items.length > maxItems) return false;
+      if (Buffer.byteLength(JSON.stringify(value), 'utf8') > 512 * 1024) return false;
+      entries.delete(ticket.key);
+      entries.set(ticket.key, { ...value, expiresAt: Date.now() + ttlMs });
+      while (entries.size > maxEntries) {
+        entries.delete(entries.keys().next().value);
+      }
+      return true;
+    },
+  };
+}
+
 async function activity(args, io, isAssignment) {
   const paginate = page(args, io);
   const include = assignmentFilter(args, io);
-  const selected =
-    args.courseId === undefined ? await courses(io, true) : [{ id: checkId(args.courseId, io) }];
-  const items = [];
-  const unavailableCourses = [];
-  for (const course of selected) {
-    const path = `courses/${course.id}/${isAssignment ? assignmentsPath : announcementsPath}`;
-    const rows = await list(
-      io,
-      path,
-      args.courseId === undefined ? () => unavailableCourses.push(course.id) : undefined,
-    );
-    for (const row of rows) {
-      const title = (isAssignment ? row.name : row.title) || '';
-      if (!validId(row.id) || row.published === false || !matches(title, args.query)) continue;
-      const base = { courseId: course.id, courseName: course.name, id: row.id, title };
-      if (isAssignment) {
-        const item = assignment(row);
-        if (!include(item)) continue;
-        items.push({ ...base, ...item, url: `${origin}/courses/${course.id}/assignments/${row.id}` });
-      } else {
-        if (args.unreadOnly && row.read_state !== 'unread') continue;
-        items.push({
-          ...base,
-          postedAt: row.posted_at || null,
-          readState: row.read_state || null,
-          url: `${origin}/courses/${course.id}/discussion_topics/${row.id}`,
-        });
+  const singleCourse = args.courseId === undefined ? null : checkId(args.courseId, io);
+  const offset = args.offset ?? 0;
+  const owner = io.account?.('canvas') ?? null;
+  const filterKey = JSON.stringify([
+    isAssignment ? 'a' : 'n',
+    singleCourse ?? '',
+    args.query ?? '',
+    args.completed ?? '',
+    args.startAt ?? '',
+    args.endAt ?? '',
+    args.unreadOnly ?? '',
+  ]);
+  const cached = offset > 0 && io.canvasActivityCache ? io.canvasActivityCache.get(owner, filterKey) : null;
+  if (cached) {
+    return { ...paginate(cached.items), unavailableCourses: [...cached.unavailableCourses] };
+  }
+  const ticket = io.canvasActivityCache && owner ? io.canvasActivityCache.begin(owner, filterKey) : null;
+  try {
+    const selected = singleCourse === null ? await courses(io, true) : [{ id: singleCourse }];
+    const batchCtrl = new AbortController();
+    const batchSignal = io.signal ? AbortSignal.any([io.signal, batchCtrl.signal]) : batchCtrl.signal;
+    const perCourse = new Array(selected.length);
+    const unavailable = [];
+    let nextIndex = 0;
+    const concurrency = Math.min(4, selected.length);
+    const worker = async () => {
+      for (;;) {
+        const idx = nextIndex++;
+        if (idx >= selected.length) return;
+        batchSignal.throwIfAborted();
+        const course = selected[idx];
+        const path = `courses/${course.id}/${isAssignment ? assignmentsPath : announcementsPath}`;
+        const rows = await list(
+          io,
+          path,
+          singleCourse === null ? () => unavailable.push(course.id) : undefined,
+          batchSignal,
+        );
+        const found = [];
+        for (const row of rows) {
+          const title = (isAssignment ? row.name : row.title) || '';
+          if (!validId(row.id) || row.published === false || !matches(title, args.query)) continue;
+          const base = { courseId: course.id, courseName: course.name, id: row.id, title };
+          if (isAssignment) {
+            const item = assignment(row);
+            if (!include(item)) continue;
+            found.push({ ...base, ...item, url: `${origin}/courses/${course.id}/assignments/${row.id}` });
+          } else {
+            if (args.unreadOnly && row.read_state !== 'unread') continue;
+            found.push({
+              ...base,
+              postedAt: row.posted_at || null,
+              readState: row.read_state || null,
+              url: `${origin}/courses/${course.id}/discussion_topics/${row.id}`,
+            });
+          }
+        }
+        perCourse[idx] = found;
       }
+    };
+    try {
+      await Promise.all(
+        Array.from({ length: concurrency }, () =>
+          worker().catch((err) => {
+            batchCtrl.abort(err);
+            throw err;
+          }),
+        ),
+      );
+    } catch (err) {
+      io.signal?.throwIfAborted();
+      throw err;
+    }
+    io.signal?.throwIfAborted();
+    const items = perCourse.flat();
+    items.sort(
+      isAssignment
+        ? (a, b) => byDue(a, b) || a.courseId - b.courseId || a.id - b.id
+        : (a, b) =>
+            Date.parse(b.postedAt || '1970-01-01') - Date.parse(a.postedAt || '1970-01-01') ||
+            a.courseId - b.courseId ||
+            a.id - b.id,
+    );
+    const unavailableCourses = [...new Set(unavailable)].sort((a, b) => a - b);
+    if (
+      ticket &&
+      io.canvasActivityCache &&
+      !batchSignal.aborted &&
+      unavailableCourses.length === 0 &&
+      io.account?.('canvas') === owner
+    ) {
+      io.canvasActivityCache.commit(ticket, { items, unavailableCourses });
+    }
+    return { ...paginate(items), unavailableCourses };
+  } finally {
+    if (ticket && io.canvasActivityCache) {
+      io.canvasActivityCache.release(ticket);
     }
   }
-  items.sort(
-    isAssignment
-      ? byDue
-      : (a, b) => Date.parse(b.postedAt || '1970-01-01') - Date.parse(a.postedAt || '1970-01-01'),
-  );
-  return { ...paginate(items), unavailableCourses };
 }
 
 const kinds = ['file', 'page', 'assignment', 'discussion', 'announcement', 'link'];

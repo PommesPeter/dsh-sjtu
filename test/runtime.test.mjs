@@ -136,3 +136,214 @@ test('Discourse authorization binds a response to the current nonce and requests
     SHUIYUAN_CLIENT_ID: params.get('client_id'),
   });
 });
+
+test('vault survives cross-instance clear() and key rotation without saving under a deleted key', async (t) => {
+  const dir = await temporary(t);
+  let key = null;
+  let gets = 0;
+  let sets = 0;
+  let deletes = 0;
+  const mockEntry = () => ({
+    getPassword: () => {
+      gets++;
+      return key;
+    },
+    setPassword: (v) => {
+      sets++;
+      key = v;
+    },
+    deletePassword: () => {
+      deletes++;
+      key = null;
+    },
+  });
+
+  const a = vault(dir, mockEntry);
+  const b = vault(dir, mockEntry);
+
+  // Scenario 1: A writes -> B clears -> A writes again -> fresh C reads cleanly
+  a.update({ CANVAS_TOKEN: 'tok-1' });
+  assert.deepEqual(b.read(), { CANVAS_TOKEN: 'tok-1' });
+  b.clear();
+  assert.equal(key, null);
+  assert.equal(deletes, 1);
+
+  a.update({ JCOURSE_KEY: 'jc-2' });
+  assert.ok(key);
+  assert.equal(sets, 2);
+  const c = vault(dir, mockEntry);
+  assert.deepEqual(c.read(), { JCOURSE_KEY: 'jc-2' });
+
+  // Scenario 2: A writes -> B clears -> B writes new key -> A reads & updates with B's new key
+  b.clear();
+  b.update({ MAIL_USER: 'u@sjtu.edu.cn' });
+  assert.deepEqual(a.read(), { MAIL_USER: 'u@sjtu.edu.cn' });
+  a.update({ CANVAS_TOKEN: 'tok-3' });
+  assert.deepEqual(vault(dir, mockEntry).read(), {
+    MAIL_USER: 'u@sjtu.edu.cn',
+    CANVAS_TOKEN: 'tok-3',
+  });
+  assert.ok(gets >= 3);
+});
+
+test('vault serializes concurrent multi-process updates, cleans lock on error, and breaks stale locks', async (t) => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const { randomBytes } = await import('node:crypto');
+  const { stat } = await import('node:fs/promises');
+  const { serverVault } = await import('../runtime.mjs');
+  const execFileAsync = promisify(execFile);
+
+  const dir = await temporary(t);
+  const key = randomBytes(32).toString('base64');
+  const count = 8;
+
+  // Concurrent cross-process updates must lose zero fields.
+  await Promise.all(
+    Array.from({ length: count }, (_, i) =>
+      execFileAsync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { serverVault } from './runtime.mjs'; serverVault(${JSON.stringify(key)}, ${JSON.stringify(dir)}).update({ ${JSON.stringify(`K${i}`)}: ${JSON.stringify(`V${i}`)} });`,
+        ],
+        { cwd: new URL('..', import.meta.url) },
+      ),
+    ),
+  );
+  const expected = Object.fromEntries(Array.from({ length: count }, (_, i) => [`K${i}`, `V${i}`]));
+  const store = serverVault(key, dir);
+  assert.deepEqual(store.read(), expected);
+  const webDir = join(dir, 'web');
+  const files = await readdir(webDir);
+  assert.deepEqual(files, ['accounts.bin']);
+  if (process.platform !== 'win32') {
+    const mode = (await stat(join(webDir, 'accounts.bin'))).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
+
+  // Exception inside update releases accounts.lock.
+  await writeFile(join(webDir, 'accounts.bin'), Buffer.from('corrupt-bytes-01234567890123456789'));
+  assert.throws(() => store.update({ X: '1' }), /无法读取/);
+  assert.deepEqual(await readdir(webDir), ['accounts.bin']);
+
+  // Stale lock referencing a dead PID is recovered automatically.
+  await writeFile(join(webDir, 'accounts.lock'), JSON.stringify({ pid: 999999, nonce: 'stale' }));
+  await writeFile(join(webDir, 'accounts.bin'), Buffer.alloc(0));
+  store.clear();
+  store.update({ RECOVERED: 'yes' });
+  assert.deepEqual(store.read(), { RECOVERED: 'yes' });
+  assert.deepEqual(await readdir(webDir), ['accounts.bin']);
+});
+
+test('vault preserves live-PID locks past 30s and tracks persistent per-service binding generations', async (t) => {
+  const { randomBytes } = await import('node:crypto');
+  const { utimes } = await import('node:fs/promises');
+  const { serverVault } = await import('../runtime.mjs');
+
+  const dir = await temporary(t);
+  const key = randomBytes(32).toString('base64');
+  const webDir = join(dir, 'web');
+  const storeA = serverVault(key, dir);
+  const storeB = serverVault(key, dir);
+
+  // Old lock held by a LIVE PID (current process) must NOT be broken even if mtime > 30s ago.
+  storeA.update({ CANVAS_TOKEN: 'init' });
+  const lockPath = join(webDir, 'accounts.lock');
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, nonce: 'live-lock' }));
+  const oldTime = new Date(Date.now() - 60_000);
+  await utimes(lockPath, oldTime, oldTime);
+  const start = Date.now();
+  assert.throws(() => storeA.update({ CANVAS_TOKEN: 'blocked' }), /占用/);
+  assert(Date.now() - start < 4000, 'lock wait should stay bounded');
+  // Live lock file must still exist untouched.
+  assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).nonce, 'live-lock');
+  await rm(lockPath);
+
+  // Persistent binding generations across two separate vault instances sharing disk.
+  const gen1 = storeA.generations().canvas;
+  assert.ok(gen1);
+  assert.equal(storeB.generations().canvas, gen1);
+  assert.equal(storeA.read().__generations__, undefined);
+
+  // Disconnect + reconnect with the exact same token rotates the persisted generation.
+  storeB.update({ CANVAS_TOKEN: undefined });
+  const genAfterDisconnect = storeA.generations().canvas;
+  assert.notEqual(genAfterDisconnect, gen1);
+  storeB.update({ CANVAS_TOKEN: 'init' });
+  assert.notEqual(storeA.generations().canvas, gen1);
+  assert.notEqual(storeA.generations().canvas, genAfterDisconnect);
+
+  // Same-identity campus cookie refresh keeps campus generation unchanged.
+  storeA.update({ CAMPUS_JAR: { cookies: [{ key: 'a' }] }, CAMPUS_BINDING: 'bind-same' });
+  const campusGen = storeA.generations().campus;
+  storeB.update({ CAMPUS_JAR: { cookies: [{ key: 'b' }] }, CAMPUS_BINDING: 'bind-same' });
+  assert.equal(storeA.generations().campus, campusGen);
+  // New CAMPUS_BINDING rotates campus generation.
+  storeB.update({ CAMPUS_JAR: { cookies: [{ key: 'c' }] }, CAMPUS_BINDING: 'bind-new' });
+  assert.notEqual(storeA.generations().campus, campusGen);
+});
+
+test('paired env credentials (mail, shuiyuan) never mix with vault values when partially configured', async () => {
+  const { memoryStore, serviceEnvState } = await import('../runtime.mjs');
+  const store = memoryStore();
+  store.update({
+    MAIL_USER: 'old@sjtu.edu.cn',
+    MAIL_PASSWORD: 'old-mail-password',
+    SHUIYUAN_KEY: 'old-sy-key',
+    SHUIYUAN_CLIENT_ID: 'old-sy-client',
+  });
+
+  const cases = [
+    {
+      service: 'mail',
+      env: { SJTU_MAIL_USER: 'new@sjtu.edu.cn' },
+      present: 'MAIL_USER',
+      missing: 'MAIL_PASSWORD',
+      missingEnv: 'SJTU_MAIL_PASSWORD',
+      secretVal: 'old-mail-password',
+    },
+    {
+      service: 'mail',
+      env: { SJTU_MAIL_PASSWORD: 'new-mail-password' },
+      present: 'MAIL_PASSWORD',
+      missing: 'MAIL_USER',
+      missingEnv: 'SJTU_MAIL_USER',
+      secretVal: 'old@sjtu.edu.cn',
+    },
+    {
+      service: 'shuiyuan',
+      env: { SJTU_SHUIYUAN_CLIENT_ID: 'new-sy-client' },
+      present: 'SHUIYUAN_CLIENT_ID',
+      missing: 'SHUIYUAN_KEY',
+      missingEnv: 'SJTU_SHUIYUAN_KEY',
+      secretVal: 'old-sy-key',
+    },
+    {
+      service: 'shuiyuan',
+      env: { SJTU_SHUIYUAN_KEY: 'new-sy-key' },
+      present: 'SHUIYUAN_KEY',
+      missing: 'SHUIYUAN_CLIENT_ID',
+      missingEnv: 'SJTU_SHUIYUAN_CLIENT_ID',
+      secretVal: 'old-sy-client',
+    },
+  ];
+
+  for (const c of cases) {
+    const st = serviceEnvState(c.service, c.env);
+    assert.equal(st.managed, true);
+    assert.equal(st.partial, true);
+    assert.equal(st.complete, false);
+
+    const cfg = settings(store, c.env);
+    assert.equal(cfg.get(c.missing), undefined);
+    assert.equal(cfg.account(c.service), null);
+    const status = cfg.status();
+    assert.equal(status.configured[c.service], false);
+    assert.deepEqual(status.incomplete[c.service], [c.missingEnv]);
+    assert(!JSON.stringify(status).includes(c.secretVal));
+    assert.throws(() => cfg.secret(c.present), new RegExp(c.missingEnv));
+    assert.throws(() => cfg.secret(c.missing), new RegExp(c.missingEnv));
+  }
+});

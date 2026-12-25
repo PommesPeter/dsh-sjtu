@@ -249,3 +249,68 @@ test('isolates per-instance and per-user state, invalidates in-flight sync on cl
   await assert.rejects(syncing, { name: 'AbortError' });
   assert.equal((await run.search({}, io)).freshness.kind, 'realtime');
 });
+
+test('two-phase IMAP sync publishes headers before slow previews so concurrent search uses cache without new connection', async (t) => {
+  const { io, inbox, download, connect } = fixture(t);
+  inbox.rows = [
+    { ...row(500, 'mail one'), bodyStructure: { part: '1', type: 'text/plain' } },
+    { ...row(499, 'mail two'), bodyStructure: { part: '1', type: 'text/plain' } },
+  ];
+  inbox.exists = 2;
+  const previewStarted = Promise.withResolvers();
+  const finishPreview = Promise.withResolvers();
+  let calls = 0;
+  download.mock.mockImplementation(async () => {
+    calls += 1;
+    if (calls === 1) {
+      previewStarted.resolve();
+      await finishPreview.promise;
+    }
+    return { content: (async function* () { yield Buffer.from('slow preview text'); })() };
+  });
+
+  const syncPromise = run.sync({}, { ...io, mailPreviewBudgetMs: 5000 });
+  let timeoutId;
+  try {
+    await Promise.race([
+      previewStarted.promise,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('preview download never started')), 3000);
+      }),
+    ]);
+    clearTimeout(timeoutId);
+
+    // Concurrent mail_search hits headers immediately with NO second IMAP connection!
+    const mid = await run.search({ query: 'mail' }, io);
+    assert.equal(mid.freshness.kind, 'cached');
+    assert.equal(mid.items.length, 2);
+    assert.equal(connect.mock.callCount(), 1);
+  } finally {
+    clearTimeout(timeoutId);
+    finishPreview.resolve();
+  }
+  const done = await syncPromise;
+  assert.equal(done.ok, true);
+  assert(done.folders[0].coverage.previews >= 1);
+});
+
+test('two-phase IMAP sync respects mailPreviewBudgetMs cutoff and keeps headers searchable', async (t) => {
+  const { io, inbox, download, connect } = fixture(t);
+  inbox.rows = [
+    { ...row(500, 'budget one'), bodyStructure: { part: '1', type: 'text/plain' } },
+    { ...row(499, 'budget two'), bodyStructure: { part: '1', type: 'text/plain' } },
+  ];
+  inbox.exists = 2;
+  download.mock.mockImplementation(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60);
+    });
+    return { content: (async function* () { yield Buffer.from('preview body'); })() };
+  });
+  const done = await run.sync({}, { ...io, mailPreviewBudgetMs: 1 });
+  assert.equal(done.ok, true);
+  assert.equal(connect.mock.callCount(), 1);
+  const found = await run.search({ query: 'budget' }, io);
+  assert.equal(found.freshness.kind, 'cached');
+  assert.equal(found.items.length, 2);
+});

@@ -1,4 +1,5 @@
 // Adapted from Dela src/sjtu/pan/main/api.ts, GPL-3.0-or-later. See NOTICE.md.
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -65,6 +66,196 @@ async function connect(io) {
   return { target, json };
 }
 
+function sameFileIdentity(a, b) {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs &&
+    a.mode === b.mode &&
+    a.nlink === b.nlink
+  );
+}
+
+async function hashOpenFile(file, size, signal) {
+  const digest = createHash('sha256');
+  const buf = Buffer.alloc(Math.min(64 * 1024, Math.max(1, size)));
+  let pos = 0;
+  while (pos < size) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await file.read(buf, 0, Math.min(buf.length, size - pos), pos);
+    if (!bytesRead) fail('本机文件已变化，未提交上传。');
+    digest.update(buf.subarray(0, bytesRead));
+    pos += bytesRead;
+  }
+  return digest.digest('hex');
+}
+
+export async function captureUploadSnapshot(filename, homeDir, signal) {
+  signal?.throwIfAborted();
+  if (!filename || filename.startsWith('.') || /[\\/:\x00-\x1f]/.test(filename))
+    fail('只能上传下载目录中的普通文件。');
+  const source = join(homeDir, 'downloads', filename);
+  const before = await lstat(source).catch(() => fail('下载目录中没有这个文件。'));
+  if (!before.isFile() || before.nlink !== 1 || before.size > 512 * 1024 ** 2)
+    fail('只支持不超过 512 MiB 的普通文件。');
+  const file = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const startStat = await file.stat();
+    if (!sameFileIdentity(startStat, before))
+      fail('本机文件已变化，未提交上传。');
+    const overall = createHash('sha256');
+    const partHashes = [];
+    const totalParts = Math.max(1, Math.ceil(startStat.size / partSize));
+    const buf = Buffer.alloc(Math.min(64 * 1024, Math.max(1, startStat.size)));
+    let pos = 0;
+    for (let part = 1; part <= totalParts; part++) {
+      const partHash = createHash('sha256');
+      const partEnd = Math.min(startStat.size, part * partSize);
+      while (pos < partEnd) {
+        signal?.throwIfAborted();
+        const { bytesRead } = await file.read(buf, 0, Math.min(buf.length, partEnd - pos), pos);
+        if (!bytesRead) fail('本机文件已变化，未提交上传。');
+        const chunk = buf.subarray(0, bytesRead);
+        overall.update(chunk);
+        partHash.update(chunk);
+        pos += bytesRead;
+        if (pos > 512 * 1024 ** 2) fail('只支持不超过 512 MiB 的普通文件。');
+      }
+      partHashes.push(partHash.digest('hex'));
+    }
+    const endStat = await file.stat();
+    if (!sameFileIdentity(endStat, startStat))
+      fail('本机文件已变化，未提交上传。');
+    return {
+      exists: true,
+      filename,
+      source,
+      dev: endStat.dev,
+      ino: endStat.ino,
+      size: endStat.size,
+      mtimeMs: endStat.mtimeMs,
+      ctimeMs: endStat.ctimeMs,
+      mode: endStat.mode,
+      nlink: endStat.nlink,
+      sha256: overall.digest('hex'),
+      partHashes,
+    };
+  } finally {
+    await file.close();
+  }
+}
+
+export async function verifyUploadMetadata(snapshot, signal) {
+  if (!snapshot?.exists) return false;
+  signal?.throwIfAborted();
+  const current = await lstat(snapshot.source).catch(() => null);
+  if (!current || !current.isFile() || current.nlink !== 1 || current.size > 512 * 1024 ** 2) {
+    return false;
+  }
+  if (!sameFileIdentity(current, snapshot)) {
+    return false;
+  }
+  if (current.ctimeMs === snapshot.ctimeMs) {
+    return true;
+  }
+  // macOS may bump ctimeMs (e.g. extended attributes) without modifying file content.
+  // Re-verify using the approved streaming SHA-256 hash when only ctimeMs changed.
+  const file = await open(snapshot.source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(
+    () => null,
+  );
+  if (!file) return false;
+  try {
+    const startStat = await file.stat();
+    if (!sameFileIdentity(startStat, snapshot)) return false;
+    const actualSha256 = await hashOpenFile(file, startStat.size, signal);
+    const endStat = await file.stat();
+    if (!sameFileIdentity(endStat, snapshot)) return false;
+    return actualSha256 === snapshot.sha256;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return false;
+  } finally {
+    await file.close();
+  }
+}
+
+function isLoginHtml(filename, text) {
+  const lower = text.toLowerCase();
+  if (
+    lower.includes('jaccount.sjtu.edu.cn/jaccount') ||
+    lower.includes('jaccount.sjtu.edu.cn/oauth2') ||
+    lower.includes('pan.sjtu.edu.cn/user/v1/sign-in') ||
+    /<title>[^<]*(?:上海交通大学统一身份认证|jaccount|统一身份认证)/i.test(text) ||
+    /action=["'][^"']*(?:jaccount|jalogin|sso-login)/i.test(text)
+  ) {
+    return true;
+  }
+  if (!/\.(?:html?|xhtml)$/i.test(filename)) {
+    if (/<form\b/i.test(text) && /type=["']?password\b/i.test(text)) return true;
+  }
+  return false;
+}
+
+async function validateDownloadResponse(r, filename) {
+  if (r.status !== 200) {
+    await r.body?.cancel();
+    fail(`云盘下载失败（HTTP ${r.status}）。`);
+  }
+  let expected;
+  if (!r.headers.has('content-encoding') && r.headers.has('content-length')) {
+    const rawLen = r.headers.get('content-length').trim();
+    if (!/^\d+$/.test(rawLen)) {
+      await r.body?.cancel();
+      fail('云盘返回了无效的文件长度。');
+    }
+    expected = Number(rawLen);
+  }
+  const contentType = r.headers.get('content-type') || '';
+  if (!r.body) {
+    if (expected !== undefined && expected !== 0) fail('下载不完整，请重试。');
+    return { response: new Response(new Uint8Array(0), { status: 200, headers: r.headers }), expected: 0 };
+  }
+  if (!/(?:text\/html|application\/xhtml\+xml)/i.test(contentType)) {
+    return { response: r, expected };
+  }
+  const reader = r.body.getReader();
+  const prefix = [];
+  let totalPrefix = 0;
+  let done = false;
+  while (totalPrefix < 16384 && !done) {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      done = true;
+      break;
+    }
+    if (chunk.value?.byteLength) {
+      prefix.push(chunk.value);
+      totalPrefix += chunk.value.byteLength;
+    }
+  }
+  const combined = Buffer.concat(prefix);
+  if (isLoginHtml(filename, combined.toString('utf8'))) {
+    await reader.cancel().catch(() => {});
+    fail(sessionError);
+  }
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of prefix) controller.enqueue(chunk);
+      if (done) controller.close();
+    },
+    async pull(controller) {
+      const next = await reader.read();
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { response: new Response(stream, { status: 200, headers: r.headers }), expected };
+}
+
 export async function verifyPan(io) {
   await connect(io);
 }
@@ -113,11 +304,17 @@ export default [
       if (r.status >= 300 && r.status < 400 && r.headers.has('location')) {
         await r.body?.cancel();
         const url = new URL(r.headers.get('location'), origin);
-        if (url.hostname === 'jaccount.sjtu.edu.cn') fail(sessionError);
+        if (
+          url.hostname === 'jaccount.sjtu.edu.cn' ||
+          url.pathname.includes('/jaccount/') ||
+          url.pathname.includes('/user/v1/sign-in/')
+        )
+          fail(sessionError);
         r = await io.fetch(url);
       }
-      if (!r.ok) fail(`云盘下载失败（HTTP ${r.status}）。`);
-      return io.save(path.split('/').at(-1), r);
+      const filename = path.split('/').at(-1);
+      const checked = await validateDownloadResponse(r, filename);
+      return io.save(filename, checked.response, checked.expected);
     },
   },
 ];
@@ -149,21 +346,43 @@ export const changes = [
       const before = await lstat(source).catch(() => fail('下载目录中没有这个文件。'));
       if (!before.isFile() || before.nlink !== 1 || before.size > 512 * 1024 ** 2)
         fail('只支持不超过 512 MiB 的普通文件。');
+      const snap = io.uploadSnapshot;
+      const expectedSha256 = snap?.exists ? snap.sha256 : null;
       const file = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       try {
         const unchanged = async () => {
           const now = await file.stat();
           if (
-            now.ino !== before.ino ||
-            now.dev !== before.dev ||
-            now.size !== before.size ||
-            now.ctimeMs !== before.ctimeMs
+            !sameFileIdentity(now, before) ||
+            (snap?.exists && !sameFileIdentity(now, snap))
           )
             fail('本机文件已变化，未提交上传。');
         };
         await unchanged();
-        const { target, json } = await connect(io);
         const total = Math.max(1, Math.ceil(before.size / partSize));
+        const readVerifiedPart = async (part) => {
+          io.signal?.throwIfAborted();
+          const offset = (part - 1) * partSize;
+          const length = Math.min(partSize, before.size - offset);
+          if (offset + length > 512 * 1024 ** 2) fail('只支持不超过 512 MiB 的普通文件。');
+          const body = Buffer.alloc(length);
+          let read = 0;
+          while (read < body.length) {
+            io.signal?.throwIfAborted();
+            const { bytesRead } = await file.read(body, read, body.length - read, offset + read);
+            if (!bytesRead) fail('本机文件已变化，未提交上传。');
+            read += bytesRead;
+          }
+          await unchanged();
+          const expectedPartHash = snap?.partHashes?.[part - 1];
+          if (expectedPartHash && createHash('sha256').update(body).digest('hex') !== expectedPartHash) {
+            fail('本机文件已变化，未提交上传。');
+          }
+          return body;
+        };
+        // Read & verify part 1 BEFORE opening network session so tampered files trigger 0 requests.
+        const firstPartBody = await readVerifiedPart(1);
+        const { target, json } = await connect(io);
         const batch = (start) => ({
           partNumberRange: Array.from({ length: Math.min(50, total - start + 1) }, (_, i) => i + start),
         });
@@ -179,7 +398,9 @@ export const changes = [
           .parse(await json(target('file', path, { multipart: '', ...strategy }), 'POST', batch(1)));
         const destination = new URL(`https://${upload.domain}${upload.path}`);
         if (destination.host !== upload.domain || !upload.path.startsWith('/')) fail('云盘分块地址无效。');
+        const transmittedHash = createHash('sha256');
         for (let part = 1; part <= total; part++) {
+          io.signal?.throwIfAborted();
           if (part > 1 && (part - 1) % 50 === 0)
             upload.parts = (
               await json(target('file', upload.confirmKey, { renew: '' }), 'POST', batch(part))
@@ -187,20 +408,18 @@ export const changes = [
           const headers = new Headers(upload.parts[part].headers);
           for (const field of ['cookie', 'cookie2', 'host', 'proxy-authorization', 'content-length'])
             headers.delete(field);
-          const offset = (part - 1) * partSize;
-          const body = Buffer.alloc(Math.min(partSize, before.size - offset));
-          let read = 0;
-          while (read < body.length) {
-            const { bytesRead } = await file.read(body, read, body.length - read, offset + read);
-            if (!bytesRead) fail('本机文件已变化，未提交上传。');
-            read += bytesRead;
-          }
+          const body = part === 1 ? firstPartBody : await readVerifiedPart(part);
+          transmittedHash.update(body);
           destination.search = new URLSearchParams({ uploadId: upload.uploadId, partNumber: String(part) });
           const r = await io.fetch(destination, { method: 'PUT', body, headers });
           await r.body?.cancel();
           if (!r.ok) fail('云盘分块传输失败，未提交上传。');
         }
+        io.signal?.throwIfAborted();
         await unchanged();
+        if (expectedSha256 && transmittedHash.digest('hex') !== expectedSha256) {
+          fail('本机文件已变化，未提交上传。');
+        }
         await json(target('file', upload.confirmKey, { confirm: '', ...strategy }), 'POST', {
           localModificationTime: before.mtime.toISOString(),
         });

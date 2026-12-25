@@ -131,3 +131,139 @@ test('cached schedule: reject mixed, incomplete, invalid or overlong ranges', as
   ])
     await assert.rejects(cache.query(args));
 });
+
+test('cached schedule: practice-only sjkList stays undergraduate with warning; irregular weeks and non-contiguous periods', async (t) => {
+  // 1) Practice-only undergraduate response must NOT fall back to graduate API
+  const practiceOnly = { kbList: [], sjkList: [{ kcmc: '生产实习' }] };
+  const pCache = await fixture(t, practiceOnly);
+  const pSync = await pCache.sync();
+  assert.equal(pSync.source, 'undergraduate');
+  assert.match(pSync.warning, /实践课/);
+  assert.match(pSync.warning, /生产实习/);
+  const pQuery = await pCache.query();
+  assert.equal(pQuery.coverage.complete, false);
+  assert(pQuery.coverage.warnings.some((w) => w.includes('实践课') && w.includes('生产实习')));
+
+  // 2) Irregular weeks mark coverage incomplete with warning
+  const irregularTable = {
+    rqazcList: ['第1周 2026-09-14'],
+    kbList: [{ ...student, kcmc: '奇怪周次', zcd: '1-2周,待定', jcs: '1-2' }],
+  };
+  const iCache = await fixture(t, irregularTable);
+  const iSync = await iCache.sync();
+  assert.match(iSync.warning, /无法按常规展开/);
+  const iQuery = await iCache.query();
+  assert.equal(iQuery.coverage.complete, false);
+  assert(iQuery.coverage.warnings.some((w) => w.includes('奇怪周次')));
+
+  // 3) Non-contiguous periods 1,3 must NOT invent period 2; 1,3-4 emits [1,1] and [3,4]
+  const skipTable = {
+    rqazcList: ['第1周 2026-09-14'],
+    kbList: [
+      { ...student, kcmc: '跳节课', jcs: '1,3', zcd: '1周' },
+      { ...student, kcmc: '混合课', jcs: '1,3-4', zcd: '1周' },
+    ],
+  };
+  const sCache = await fixture(t, skipTable);
+  await sCache.sync();
+  const sItems = (await sCache.query()).items;
+  const skip = sItems.filter((x) => x.title === '跳节课');
+  assert.deepEqual(
+    skip.map((x) => [x.startAt, x.endAt]),
+    [
+      ['2026-09-14T00:00:00.000Z', '2026-09-14T00:45:00.000Z'],
+      ['2026-09-14T02:00:00.000Z', '2026-09-14T02:45:00.000Z'],
+    ],
+  );
+  const mixed = sItems.filter((x) => x.title === '混合课');
+  assert.deepEqual(
+    mixed.map((x) => [x.startAt, x.endAt]),
+    [
+      ['2026-09-14T00:00:00.000Z', '2026-09-14T00:45:00.000Z'],
+      ['2026-09-14T02:00:00.000Z', '2026-09-14T03:40:00.000Z'],
+    ],
+  );
+});
+
+test('cached schedule: contradictory first-week candidates warn; manual semesterStart survives normal sync and migrates old sqlite', async (t) => {
+  // 1) Contradictory undergraduate rqazcList candidates
+  const conflictTable = {
+    rqazcList: ['第1周 2026-09-14', '第1周 2026-09-21'],
+    kbList: [{ ...student, zcd: '1周' }],
+  };
+  const cCache = await fixture(t, conflictTable, conflictTable, conflictTable);
+  const cSync = await cCache.sync();
+  assert.equal(cSync.semesterStart, null);
+  assert.match(cSync.warning, /互相矛盾/);
+  const cQuery = await cCache.query();
+  assert.equal(cQuery.coverage.complete, false);
+  assert(cQuery.coverage.warnings.some((w) => w.includes('互相矛盾')));
+
+  // 2) Manual semesterStart overrides conflict and persists across subsequent normal sync
+  const manual = await cCache.sync({ semesterStart: '2026-09-16' });
+  assert.equal(manual.semesterStart, '2026-09-14');
+  const afterNormal = await cCache.sync();
+  assert.equal(afterNormal.semesterStart, '2026-09-14');
+  assert.equal((await cCache.query()).coverage.complete, true);
+
+  // 3) Normal sync with auto-inferred date does NOT overwrite manual correction; resetSemesterStart clears it
+  const inferredTable = {
+    rqazcList: ['第1周 2026-09-21'],
+    kbList: [{ ...student, zcd: '1周' }],
+  };
+  const mCache = await fixture(t, inferredTable, inferredTable, inferredTable, inferredTable);
+  await mCache.sync({ semesterStart: '2026-09-14' });
+  assert.equal((await mCache.sync()).semesterStart, '2026-09-14');
+  assert.equal((await mCache.sync({ resetSemesterStart: true })).semesterStart, '2026-09-21');
+  // Another semester is unaffected
+  assert.equal((await mCache.sync({ semester: '2026-2027-2' })).semesterStart, '2026-09-21');
+
+  // 4) Graduate conflict warning
+  const gRows = {
+    code: 0,
+    datas: {
+      xspkjgcx: {
+        rows: [
+          { BJDM: 'c1', XQ: 1, KCMC: '研1', KSJCDM: '1', JSJCDM: '2', ZCBH: '1' },
+          { BJDM: 'c2', XQ: 1, KCMC: '研2', KSJCDM: '3', JSJCDM: '4', ZCBH: '1' },
+        ],
+      },
+    },
+  };
+  const gCourses = {
+    code: 0,
+    datas: {
+      xsjxrwcx: {
+        rows: [
+          { BJDM: 'c1', SCSKRQ: '2026-09-14' },
+          { BJDM: 'c2', SCSKRQ: '2026-09-21' },
+        ],
+      },
+    },
+  };
+  const gCache = await fixture(t, gRows, gCourses);
+  const gSync = await gCache.sync({ source: 'graduate' });
+  assert.equal(gSync.semesterStart, null);
+  assert.match(gSync.warning, /互相矛盾/);
+
+  // 5) Lossless migration from old timetable.sqlite schema (no warnings / manual_starts columns)
+  const { DatabaseSync } = await import('node:sqlite');
+  const oldCache = await fixture(t, inferredTable);
+  const db = new DatabaseSync(join(oldCache.io.home, 'timetable.sqlite'));
+  db.exec(`CREATE TABLE timetable (
+    account TEXT NOT NULL, semester TEXT NOT NULL, source TEXT NOT NULL,
+    synced_at TEXT NOT NULL, semester_start TEXT, lessons TEXT NOT NULL,
+    PRIMARY KEY (account, semester)
+  ) STRICT`);
+  db.prepare('INSERT INTO timetable VALUES (?, ?, ?, ?, ?, ?)').run(
+    'account-a',
+    semester,
+    'undergraduate',
+    '2026-09-01T00:00:00.000Z',
+    '2026-09-07',
+    JSON.stringify([{ courseName: '旧课', weekday: 1, startPeriod: 1, endPeriod: 2, weekNumbers: [1] }]),
+  );
+  db.close();
+  assert.equal((await oldCache.query({ startDate: '2026-09-07', endDate: '2026-09-07' })).items[0].title, '旧课');
+  assert.equal((await oldCache.sync()).semesterStart, '2026-09-21');
+});

@@ -70,6 +70,7 @@ function status(_, io) {
 
 async function refreshCourses(_, io) {
   const rows = await courses(io, false, true);
+  io.canvasActivityCache?.clear();
   return cache(io, true, (get, put) => {
     const old = new Map(get('courses')?.courses.map((c) => [c.id, c]));
     const current = rows.map(({ id, name, code, term, archived }) => {
@@ -149,6 +150,7 @@ async function refreshCourse({ courseId }, io) {
     branches.push({ key, label, ok: !error, error });
   }
   const warnings = branches.filter((b) => !b.ok).map((b) => `${b.label}：${b.error}`);
+  io.canvasActivityCache?.clear();
   return cache(io, true, (get, put) => {
     const index = get('courses');
     const course = find(index);
@@ -224,36 +226,90 @@ function archived(get) {
 
 async function refreshAssignments(_, io) {
   const excluded = cache(io, false, archived);
-  const active = (await courses(io, true, true)).filter((c) => !c.archived && !excluded.has(c.id));
-  const failures = [];
-  const items = [];
-  for (const course of active) {
-    const courseId = course.id;
-    try {
-      const rows = await list(io, `courses/${courseId}/${assignmentsPath}`);
-      const batch = new Map();
-      for (const a of rows) {
-        if (!validId(a.id) || a.published === false) continue;
-        const info = assignment(a);
-        batch.set(a.id, {
-          id: `${courseId}:${a.id}`,
-          courseId,
-          courseName: hideCredentials(course.name),
-          title: hideCredentials(a.name || '未命名作业'),
-          status: info.status,
-          statusLabel: info.statusLabel,
-          dueAt: cleanTime(info.dueAt),
-          submittedAt: cleanTime(info.submittedAt),
-          url: `${origin}/courses/${courseId}/assignments/${a.id}`,
-        });
-      }
-      for (const item of batch.values()) items.push(item);
-    } catch (e) {
-      sectionError(io, e);
-      failures.push(courseId);
+  const remote = await courses(io, true, true);
+  const reactivated = new Map();
+  const active = remote.filter((c) => {
+    if (c.archived) return false;
+    if (excluded.has(c.id)) {
+      if (!c.explicitActive) return false;
+      reactivated.set(c.id, c);
     }
-  }
+    return true;
+  });
+  const perCourse = new Array(active.length);
+  const failures = [];
+  const batchCtrl = new AbortController();
+  const batchSignal = io.signal ? AbortSignal.any([io.signal, batchCtrl.signal]) : batchCtrl.signal;
+  let nextIndex = 0;
+  const concurrency = Math.min(4, active.length);
+  const worker = async () => {
+    for (;;) {
+      const idx = nextIndex++;
+      if (idx >= active.length) return;
+      batchSignal.throwIfAborted();
+      const course = active[idx];
+      const courseId = course.id;
+      try {
+        const rows = await list(io, `courses/${courseId}/${assignmentsPath}`, undefined, batchSignal);
+        const batch = new Map();
+        for (const a of rows) {
+          if (!validId(a.id) || a.published === false) continue;
+          const info = assignment(a);
+          batch.set(a.id, {
+            id: `${courseId}:${a.id}`,
+            courseId,
+            courseName: hideCredentials(course.name),
+            title: hideCredentials(a.name || '未命名作业'),
+            status: info.status,
+            statusLabel: info.statusLabel,
+            dueAt: cleanTime(info.dueAt),
+            submittedAt: cleanTime(info.submittedAt),
+            url: `${origin}/courses/${courseId}/assignments/${a.id}`,
+          });
+        }
+        perCourse[idx] = [...batch.values()];
+      } catch (e) {
+        if (batchSignal.aborted || e?.message === authError) {
+          batchCtrl.abort(e);
+          throw e;
+        }
+        sectionError(io, e);
+        failures.push(courseId);
+        perCourse[idx] = [];
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: concurrency }, () =>
+      worker().catch((err) => {
+        batchCtrl.abort(err);
+        throw err;
+      }),
+    ),
+  );
+  io.signal?.throwIfAborted();
+  const items = perCourse.flat();
+  failures.sort((a, b) => a - b);
   return cache(io, true, (get, put) => {
+    if (reactivated.size > 0) {
+      const index = get('courses');
+      if (index?.courses?.length) {
+        let changed = false;
+        const updatedCourses = index.courses.map((entry) => {
+          const live = reactivated.get(entry.id);
+          if (!live) return entry;
+          changed = true;
+          return {
+            ...entry,
+            name: live.name ? hideCredentials(live.name) : entry.name,
+            code: live.code ? hideCredentials(live.code) : entry.code,
+            term: live.term ? hideCredentials(live.term) : entry.term,
+            archived: false,
+          };
+        });
+        if (changed) put('courses', { ...index, courses: updatedCourses });
+      }
+    }
     const error = failures.length ? `课程 ${failures.join('、')} 作业获取失败，保留已有缓存。` : null;
     if (error) {
       for (const item of get('assignments')?.items ?? []) {
@@ -261,7 +317,8 @@ async function refreshAssignments(_, io) {
       }
     }
     const syncedAt = now();
-    put('assignments', { syncedAt, error, items: items.sort(byDue) });
+    put('assignments', { syncedAt, error, failedCourses: failures, items: items.sort(byDue) });
+    io.canvasActivityCache?.clear();
     return { syncedAt, error, total: items.length };
   });
 }
@@ -274,16 +331,57 @@ function assignmentCache(io) {
   });
 }
 
+export const CANVAS_CACHE_META = Symbol.for('dsh-sjtu.canvasAssignmentsMeta');
+
+function parseFailedCourses(state) {
+  if (Array.isArray(state?.failedCourses)) return state.failedCourses;
+  if (typeof state?.error === 'string') {
+    const matched = state.error.match(/课程\s*([\d、,\s]+)\s*作业获取失败/);
+    if (matched) {
+      return matched[1]
+        .split(/[、,\s]+/)
+        .map(Number)
+        .filter((n) => Number.isSafeInteger(n) && n > 0);
+    }
+  }
+  return [];
+}
+
+export async function cachedAssignmentsState(io) {
+  if (!io.account?.('canvas')) {
+    return { configured: false, syncedAt: null, error: null, failedCourses: [], items: [] };
+  }
+  const state = assignmentCache(io);
+  const { items, syncedAt = null, error = null } = state;
+  return {
+    configured: true,
+    syncedAt,
+    error,
+    failedCourses: parseFailedCourses(state),
+    items: items.map(({ id, title, dueAt, status, courseId, courseName }) => ({
+      id,
+      title,
+      dueAt,
+      status,
+      courseId,
+      courseName,
+    })),
+  };
+}
+
 export async function cachedAssignments(io) {
-  if (!io.account('canvas')) return [];
-  return assignmentCache(io).items.map(({ id, title, dueAt, status, courseId, courseName }) => ({
-    id,
-    title,
-    dueAt,
-    status,
-    courseId,
-    courseName,
-  }));
+  const state = await cachedAssignmentsState(io);
+  const items = state.items;
+  Object.defineProperty(items, CANVAS_CACHE_META, {
+    value: {
+      configured: state.configured,
+      syncedAt: state.syncedAt,
+      error: state.error,
+      failedCourses: state.failedCourses,
+    },
+    enumerable: false,
+  });
+  return items;
 }
 
 function queryAssignments(args, io) {

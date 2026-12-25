@@ -270,3 +270,33 @@ test(
     await assert.rejects(sendDraft(draftId, io), /无法打开附件/);
   },
 );
+
+test('draft binds creator mailbox and blocks sending after switching mailbox, while legacy unbound drafts remain compatible', async (t) => {
+  const io = await setup(t);
+  const { draftId } = await calls.draft(draft, io);
+
+  // Switching MAIL_USER blocks send BEFORE confirmation prompt
+  const switched = {
+    ...io,
+    secret: (k) => (k === 'MAIL_USER' ? 'other@sjtu.edu.cn' : io.secret(k)),
+  };
+  tty(t, () => assert.fail('switched mailbox must not reach confirmation'));
+  await assert.rejects(sendDraft(draftId, switched), /邮箱不一致/);
+
+  // Legacy draft without `from` field remains compatible and proceeds to human confirmation
+  const { randomUUID } = await import('node:crypto');
+  const legacyId = randomUUID();
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(
+    join(io.home, 'drafts', `${legacyId}.json`),
+    JSON.stringify({ to: draft.to, subject: draft.subject, text: draft.text, attachments: '' }),
+  );
+  let prompted = false;
+  tty(t, () => {
+    prompted = true;
+    return 'NO';
+  });
+  const res = await sendDraft(legacyId, io);
+  assert.equal(prompted, true);
+  assert.equal(res.cancelled, true);
+});

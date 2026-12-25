@@ -489,3 +489,400 @@ test('classroomCache reuses login, courses, videos and transcripts across pagina
   assert.equal(meCalls, 2);
   assert.equal(videoListCalls, 2);
 });
+
+test('classroom inflight failures emit no unhandledRejection, deduplicate concurrently, clear and retry cleanly', async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const cache = createClassroomCache();
+    let failCourses = true;
+    let failVideos = true;
+    let failTranscript = true;
+    let meCalls = 0;
+    let videoListCalls = 0;
+    let transcriptCalls = 0;
+    const io = {
+      signal: new AbortController().signal,
+      classroomCache: cache,
+      account: () => 'campus-retry-user',
+      fail(message) {
+        throw new Error(message);
+      },
+      async campus(url) {
+        const p = new URL(url).pathname;
+        await new Promise((r) => {
+          setTimeout(r, 10);
+        });
+        if (p.endsWith('/authority/me')) {
+          meCalls++;
+          if (failCourses) return Response.json({ status: 401, code: -1 });
+          return Response.json(identity);
+        }
+        if (p.endsWith('/v1/list/termYear')) return Response.json({ result: current });
+        if (p.endsWith('/v1/myself/curriculum')) return Response.json(videoPage([classroom]));
+        if (p.endsWith('/v1/group_subject_vod_list/t-1')) return Response.json(emptyPage);
+        if (p.endsWith('/v1/subject_vod_list_new')) {
+          videoListCalls++;
+          if (failVideos) return Response.json({ status: 401, code: -1 });
+          return Response.json(videoPage([recording]));
+        }
+        if (p.includes('/v1/course/ai/translate/')) {
+          transcriptCalls++;
+          if (failTranscript) return Response.json({ status: 401, code: -1 });
+          return Response.json(transcript);
+        }
+        throw new Error(`Unexpected path: ${p}`);
+      },
+    };
+    const run = (key, args = {}) => tools.find((t) => t.name === 'sjtu_' + key).run(args, io);
+
+    const courseRejects = await Promise.allSettled([
+      run('classroom_courses'),
+      run('classroom_courses'),
+    ]);
+    assert.equal(courseRejects[0].status, 'rejected');
+    assert.equal(courseRejects[1].status, 'rejected');
+    assert.equal(meCalls, 1);
+
+    failCourses = false;
+    assert.equal((await run('classroom_courses')).items.length, 1);
+
+    const videoRejects = await Promise.allSettled([
+      run('classroom_videos', { courseId: 3 }),
+      run('classroom_videos', { courseId: 3 }),
+    ]);
+    assert.equal(videoRejects[0].status, 'rejected');
+    assert.equal(videoRejects[1].status, 'rejected');
+    assert.equal(videoListCalls, 1);
+
+    failVideos = false;
+    assert.equal((await run('classroom_videos', { courseId: 3 })).items.length, 1);
+
+    const transcriptRejects = await Promise.allSettled([
+      run('classroom_transcript', { videoId: 11 }),
+      run('classroom_transcript', { videoId: 11 }),
+    ]);
+    assert.equal(transcriptRejects[0].status, 'rejected');
+    assert.equal(transcriptRejects[1].status, 'rejected');
+    assert.equal(transcriptCalls, 1);
+
+    failTranscript = false;
+    assert.equal((await run('classroom_transcript', { videoId: 11 })).available, true);
+
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    assert.equal(unhandled.length, 0, `unexpected unhandledRejection: ${unhandled.join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('classroom shared inflight tasks cancel independently per waiter, scope by canvas, guard pagination and slice emoji by code point', async () => {
+  const cache = createClassroomCache();
+  let canvasAcc = 'cv-1';
+  let requestSignalAborted = false;
+  let release;
+  const started = Promise.withResolvers();
+  const makeIO = (signal, campusFn) => ({
+    signal,
+    classroomCache: cache,
+    account: (k) => (k === 'canvas' ? canvasAcc : 'campus-1'),
+    fail(msg) {
+      throw new Error(msg);
+    },
+    campus: campusFn,
+  });
+  const runWith = (io, key, args = {}) => tools.find((t) => t.name === 'sjtu_' + key).run(args, io);
+
+  // 1) Waiter 1 aborting MUST NOT cancel Waiter 2
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const slowCampus = async (url, init) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) return Response.json(identity);
+    if (p.endsWith('/v1/subject_vod_list_new')) {
+      started.resolve();
+      init?.signal?.addEventListener('abort', () => {
+        requestSignalAborted = true;
+      });
+      await new Promise((r) => {
+        release = r;
+      });
+      return Response.json(videoPage([recording]));
+    }
+    throw new Error(`Unexpected: ${p}`);
+  };
+  const p1 = runWith(makeIO(c1.signal, slowCampus), 'classroom_videos', { courseId: 3 });
+  const p2 = runWith(makeIO(c2.signal, slowCampus), 'classroom_videos', { courseId: 3 });
+  await started.promise;
+  c1.abort();
+  await assert.rejects(p1, { name: 'AbortError' });
+  assert.equal(requestSignalAborted, false);
+  release();
+  assert.equal((await p2).items.length, 1);
+
+  // 2) Switching Canvas account isolates classroom cache scope
+  let meCalls = 0;
+  const countMe = async (url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) {
+      meCalls++;
+      return Response.json(identity);
+    }
+    if (p.endsWith('/v1/subject_vod_list_new')) return Response.json(videoPage([recording]));
+    throw new Error(`Unexpected: ${p}`);
+  };
+  canvasAcc = 'cv-2';
+  await runWith(makeIO(new AbortController().signal, countMe), 'classroom_videos', { courseId: 3 });
+  assert.equal(meCalls, 1);
+
+  // 3) Pagination guard rejects duplicate page & conflicting pageCount
+  const dupIO = makeIO(new AbortController().signal, async (url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) return Response.json(identity);
+    if (p.endsWith('/v1/subject_vod_list_new')) return Response.json(videoPage([recording], 2));
+    throw new Error(`Unexpected: ${p}`);
+  });
+  await assert.rejects(runWith(dupIO, 'classroom_videos', { courseId: 9 }), /格式有变/);
+
+  // 4) Transcript slicing respects Unicode code points without splitting emoji surrogate pairs
+  const emojiText = '😀😁😂';
+  const emojiIO = makeIO(new AbortController().signal, async (url) => {
+    const p = new URL(url).pathname;
+    if (p.includes('/v1/course/ai/translate/')) {
+      return Response.json({
+        ok: true,
+        data: { afterAssemblyList: [{ bg: 0, ed: 1000, res: emojiText }] },
+      });
+    }
+    throw new Error(`Unexpected: ${p}`);
+  });
+  const prefixLen = Array.from('[00:00:00.000–00:00:01.000] ').length;
+  const first = await runWith(emojiIO, 'classroom_transcript', {
+    videoId: 77,
+    startSeconds: 0,
+    endSeconds: 10,
+    offset: prefixLen,
+    limit: 2,
+  });
+  assert.equal(first.text, '😀😁');
+  const second = await runWith(emojiIO, 'classroom_transcript', {
+    videoId: 77,
+    startSeconds: 0,
+    endSeconds: 10,
+    offset: first.nextOffset,
+    limit: 2,
+  });
+  assert.equal(second.text, '😂');
+});
+
+test('classroom real createIO shared inflight handles cancel/retry, late error isolation, and contradictory rowCount', async () => {
+  const { createIO } = await import('../runtime.mjs');
+  const cache = createClassroomCache();
+  let campusAcc = 'campus-r5-a';
+  let abortSeen = false;
+  let started = Promise.withResolvers();
+  let hold = Promise.withResolvers();
+  const baseConfig = {
+    account: (k) => (k === 'canvas' ? 'cv-r5' : campusAcc),
+    secret: () => undefined,
+  };
+  const makeRealIO = (signal, campusFn) => {
+    const io = createIO(signal, { ...baseConfig, campus: campusFn });
+    io.classroomCache = cache;
+    return io;
+  };
+  const runWith = (io, key, args = {}) => tools.find((t) => t.name === 'sjtu_' + key).run(args, io);
+
+  // 1) All waiters cancel via real createIO -> underlying signal aborted, immediate retry succeeds
+  let callCount = 0;
+  const mockCampus = async (url, init, _request, sig) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) return Response.json(identity);
+    if (p.endsWith('/v1/subject_vod_list_new')) {
+      callCount++;
+      if (callCount === 1) {
+        started.resolve();
+        sig?.addEventListener('abort', () => {
+          abortSeen = true;
+        });
+        await hold.promise;
+        sig?.throwIfAborted?.();
+      }
+      return Response.json(videoPage([recording]));
+    }
+    throw new Error(`Unexpected: ${p}`);
+  };
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const p1 = runWith(makeRealIO(c1.signal, mockCampus), 'classroom_videos', { courseId: 42 });
+  const p2 = runWith(makeRealIO(c2.signal, mockCampus), 'classroom_videos', { courseId: 42 });
+  await started.promise;
+  c1.abort();
+  await assert.rejects(p1, { name: 'AbortError' });
+  assert.equal(abortSeen, false);
+  c2.abort();
+  await assert.rejects(p2, { name: 'AbortError' });
+  assert.equal(abortSeen, true);
+
+  // Immediate retry succeeds
+  const retried = await runWith(makeRealIO(new AbortController().signal, mockCampus), 'classroom_videos', {
+    courseId: 42,
+  });
+  assert.equal(retried.items.length, 1);
+
+  // 2) Contradictory rowCount rejected
+  const badRowCountIO = makeRealIO(new AbortController().signal, async (url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) return Response.json(identity);
+    if (p.endsWith('/v1/subject_vod_list_new')) {
+      return Response.json({
+        ok: true,
+        dataOk: true,
+        result: { records: [recording], pageCount: 1, rowCount: 99 },
+      });
+    }
+    throw new Error(`Unexpected: ${p}`);
+  });
+  await assert.rejects(runWith(badRowCountIO, 'classroom_videos', { courseId: 55 }), /格式有变/);
+
+  // 3) Late error from old account must NOT reset new account's verifiedUntil
+  const oldErrHold = Promise.withResolvers();
+  const oldErrStarted = Promise.withResolvers();
+  const oldIO = makeRealIO(new AbortController().signal, async (url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/v1/subject_vod_list_new')) {
+      oldErrStarted.resolve();
+      await oldErrHold.promise;
+      return new Response(null, { status: 401 });
+    }
+    return Response.json(identity);
+  });
+  const pendingOld = runWith(oldIO, 'classroom_videos', { courseId: 66 });
+  await oldErrStarted.promise;
+
+  // Switch to new account and verify it
+  campusAcc = 'campus-r5-b';
+  let newMeCalls = 0;
+  const newIO = makeRealIO(new AbortController().signal, async (url) => {
+    const p = new URL(url).pathname;
+    if (p.endsWith('/authority/me')) {
+      newMeCalls++;
+      return Response.json(identity);
+    }
+    if (p.endsWith('/v1/list/termYear')) return Response.json({ result: current });
+    if (p.endsWith('/v1/myself/curriculum')) return Response.json(videoPage([classroom]));
+    if (p.endsWith('/v1/group_subject_vod_list/t-1')) return Response.json(emptyPage);
+    throw new Error(`Unexpected: ${p}`);
+  });
+  await runWith(newIO, 'classroom_courses');
+  assert.equal(newMeCalls, 1);
+
+  // Release old account's 401 error: must abort cleanly without touching Account B
+  oldErrHold.resolve();
+  await assert.rejects(pendingOld, { name: 'AbortError' });
+
+  // New account's verifiedUntil is untouched
+  const { checkLogin } = await import('../services/teaching-classroom.mjs');
+  await checkLogin(newIO);
+  assert.equal(newMeCalls, 1);
+});
+
+test('classroom isCurrent isolates late success/401 ignoring abort, clear wakes waiter immediately, and passes init.signal', async () => {
+  const cache = createClassroomCache();
+  let seenInitSignal = null;
+  const runWith = (io, key, args = {}) => tools.find((t) => t.name === 'sjtu_' + key).run(args, io);
+  const makeIO = (campusId, campusFn, signal = new AbortController().signal) => ({
+    signal,
+    classroomCache: cache,
+    account: (k) => (k === 'canvas' ? 'cv-iso' : campusId),
+    fail(msg) {
+      throw new Error(msg);
+    },
+    campus: campusFn,
+  });
+
+  // 1) Account A transcript in-flight -> switch to B -> B caches -> A late success (mock ignores abort)
+  const holdA = Promise.withResolvers();
+  const startedA = Promise.withResolvers();
+  const ioA = makeIO('acc-a', async (_url, init) => {
+    seenInitSignal = init?.signal ?? null;
+    startedA.resolve();
+    await holdA.promise;
+    return Response.json({
+      ok: true,
+      data: { afterAssemblyList: [{ bg: 0, ed: 1000, res: 'SECRET-A' }] },
+    });
+  });
+  const pendingA = runWith(ioA, 'classroom_transcript', { videoId: 88 });
+  await startedA.promise;
+  assert(seenInitSignal instanceof AbortSignal, 'request must pass signal in io.campus init');
+
+  let bCalls = 0;
+  const ioB = makeIO('acc-b', async () => {
+    bCalls++;
+    return Response.json({
+      ok: true,
+      data: { afterAssemblyList: [{ bg: 0, ed: 1000, res: 'DATA-B' }] },
+    });
+  });
+  const resB = await runWith(ioB, 'classroom_transcript', { videoId: 88 });
+  assert.match(resB.text, /DATA-B/);
+  assert.equal(bCalls, 1);
+
+  // A resolves late ignoring abort -> must reject with AbortError and never overwrite B's cache
+  holdA.resolve();
+  await assert.rejects(pendingA, { name: 'AbortError' });
+  const resB2 = await runWith(ioB, 'classroom_transcript', { videoId: 88 });
+  assert.match(resB2.text, /DATA-B/);
+  assert.equal(bCalls, 1, 'B cache must remain intact after A late response');
+
+  // 2) Account B late 401 after switch to C must not clear C's cache
+  const holdB401 = Promise.withResolvers();
+  const startedB401 = Promise.withResolvers();
+  const ioB2 = makeIO('acc-b2', async () => {
+    startedB401.resolve();
+    await holdB401.promise;
+    return new Response(null, { status: 401 });
+  });
+  const pB401 = runWith(ioB2, 'classroom_transcript', { videoId: 99 });
+  await startedB401.promise;
+
+  let cCalls = 0;
+  const ioC = makeIO('acc-c', async () => {
+    cCalls++;
+    return Response.json({
+      ok: true,
+      data: { afterAssemblyList: [{ bg: 0, ed: 1000, res: 'DATA-C' }] },
+    });
+  });
+  assert.match((await runWith(ioC, 'classroom_transcript', { videoId: 99 })).text, /DATA-C/);
+  holdB401.resolve();
+  await assert.rejects(pB401, { name: 'AbortError' });
+  assert.match((await runWith(ioC, 'classroom_transcript', { videoId: 99 })).text, /DATA-C/);
+  assert.equal(cCalls, 1);
+
+  // 3) classroomCache.clear() wakes waiter immediately even when transport never resolves
+  const startedHang = Promise.withResolvers();
+  const hang = runWith(
+    makeIO('acc-hang', async () => {
+      startedHang.resolve();
+      await new Promise(() => {});
+    }),
+    'classroom_transcript',
+    { videoId: 123 },
+  );
+  await startedHang.promise;
+  cache.clear();
+  await assert.rejects(
+    Promise.race([
+      hang,
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('waiter did not wake up')), 2000);
+      }),
+    ]),
+    { name: 'AbortError' },
+  );
+});

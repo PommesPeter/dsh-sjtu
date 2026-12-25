@@ -61,7 +61,7 @@ const dateText = (time) => new Date(time).toISOString().slice(0, 10);
 const weekNumbers = (mask) => [...mask].flatMap((bit, i) => (bit === '1' ? [i + 1] : []));
 
 // Only report a calendar date when all usable first-class dates agree on the first Monday.
-function semesterStart(rows, courses) {
+function semesterStartInfo(rows, courses) {
   const firstDay = new Map();
   for (const row of rows) {
     const firstWeek = row.ZCBH.indexOf('1');
@@ -76,9 +76,18 @@ function semesterStart(rows, courses) {
     const time = Date.parse(`${date}T00:00:00Z`);
     if (Number.isFinite(time) && dateText(time) === date) starts.add(time - firstDay.get(BJDM) * dayMs);
   }
-  if (starts.size !== 1) return null;
+  if (starts.size === 0) return { monday: null, candidates: [] };
+  if (starts.size > 1) {
+    return {
+      monday: null,
+      candidates: [...starts].map((t) => dateText(t)).sort(),
+    };
+  }
   const [monday] = starts;
-  return new Date(monday).getUTCDay() === 1 ? monday : null;
+  return {
+    monday: new Date(monday).getUTCDay() === 1 ? monday : null,
+    candidates: [dateText(monday)],
+  };
 }
 
 function lessons(rows, courses, week, monday) {
@@ -127,11 +136,12 @@ export async function readGraduateSchedule(io, semester, week) {
     graduateRows(io, 'xspkjgcx', code, lesson),
     graduateRows(io, 'xsjxrwcx', code, course),
   ]);
-  const monday = semesterStart(rows, courses);
+  const { monday, candidates } = semesterStartInfo(rows, courses);
   return {
     semester,
     week,
     semesterStart: monday === null ? null : dateText(monday),
+    ...(candidates.length > 1 ? { semesterStartCandidates: candidates } : {}),
     items: lessons(rows, courses, week, monday),
   };
 }

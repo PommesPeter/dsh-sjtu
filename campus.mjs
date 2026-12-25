@@ -12,6 +12,7 @@ import {
   sendCampus,
   groups,
   isCampus,
+  startSharedTask,
   ServiceError,
 } from './runtime.mjs';
 import { currentSemester } from './services/teaching-site.mjs';
@@ -261,7 +262,7 @@ async function canvasHttpLogin(state, config, request, signal) {
             return false;
           }
         }
-        signal.throwIfAborted();
+        if (signal.aborted || state.lifetime.signal.aborted) return false;
         state.jar = mergeSession(state.jar, before, vJar);
         state.save();
         return true;
@@ -362,7 +363,7 @@ async function silentLogin(site, state, config, signal) {
             await delay(350, undefined, { signal });
             continue;
           }
-          signal.throwIfAborted();
+          if (signal.aborted || state.lifetime.signal.aborted) return;
           state.jar = mergeSession(state.jar, before, jar);
           state.save();
           return;
@@ -429,6 +430,35 @@ async function loginRequired(site, url, response) {
   return false;
 }
 
+export function stripClassroomCookies(rawJar) {
+  const serialized =
+    rawJar && typeof rawJar === 'object' ? rawJar : CookieJar.deserializeSync(rawJar).serializeSync();
+  const cookies = Array.isArray(serialized.cookies) ? serialized.cookies : [];
+  const filtered = cookies.filter(
+    (c) => c.domain !== 'v.sjtu.edu.cn' && !c.domain?.endsWith('.v.sjtu.edu.cn'),
+  );
+  if (filtered.length === cookies.length) return null;
+  return { ...serialized, cookies: filtered };
+}
+
+export function stripClassroomCookiesFromStore(store, expectedCampusBinding) {
+  try {
+    return store.update((saved) => {
+      if (!saved?.CAMPUS_JAR) return null;
+      if (expectedCampusBinding && saved.CAMPUS_BINDING && saved.CAMPUS_BINDING !== expectedCampusBinding)
+        return null;
+      const cleaned = stripClassroomCookies(saved.CAMPUS_JAR);
+      if (!cleaned) return null;
+      return {
+        CAMPUS_JAR: cleaned,
+        ...(saved.CAMPUS_BINDING ? { CAMPUS_BINDING: saved.CAMPUS_BINDING } : {}),
+      };
+    });
+  } catch {
+    return false;
+  }
+}
+
 // One signed-in dsh profile shares a cookie jar across all four campus services.
 export function campusAccess(store, env = {}) {
   let current;
@@ -436,8 +466,32 @@ export function campusAccess(store, env = {}) {
     current?.lifetime.abort();
     current = undefined;
   }
+  function invalidateCanvas() {
+    const expectedId = current?.id;
+    if (current) {
+      current.ltiToolUrl = undefined;
+      current.ltiCanvasAccount = undefined;
+      const pendingClassroom = current.pending.get('classroom');
+      if (pendingClassroom) {
+        pendingClassroom.abort();
+        current.pending.delete('classroom');
+      }
+      try {
+        const cleaned = stripClassroomCookies(current.jar.serializeSync());
+        if (cleaned) {
+          current.jar = CookieJar.deserializeSync(cleaned);
+          current.lastSerialized = JSON.stringify(current.jar.serializeSync());
+        }
+      } catch {
+        // Ignore jar serialization errors during invalidation.
+      }
+    }
+    if (!env['SJTU_' + groups.campus[0]]) {
+      stripClassroomCookiesFromStore(store, expectedId);
+    }
+  }
   function bind(config) {
-    return async (url, init, request, signal) => {
+    return async (url, init, request, signal, rawRequest = request) => {
       const id = config.account('campus');
       if (!id) fail('请先在交大账号中使用校园统一登录。');
       if (!current || current.id !== id) {
@@ -459,8 +513,15 @@ export function campusAccess(store, env = {}) {
             const serialized = state.jar.serializeSync();
             const digest = JSON.stringify(serialized);
             if (digest === state.lastSerialized) return;
+            const wrote = store.update((saved) => {
+              if (!saved?.CAMPUS_JAR || (saved.CAMPUS_BINDING && saved.CAMPUS_BINDING !== id)) return null;
+              return { CAMPUS_JAR: serialized, CAMPUS_BINDING: id };
+            });
+            if (wrote === false) {
+              invalidate();
+              return;
+            }
             state.lastSerialized = digest;
-            store.update({ CAMPUS_JAR: serialized, CAMPUS_BINDING: id });
           },
         };
         current = state;
@@ -486,18 +547,22 @@ export function campusAccess(store, env = {}) {
       )
         return send();
       let pending = state.pending.get(site);
-      if (!pending) {
-        const stop = AbortSignal.any([combined, AbortSignal.timeout(40000)]);
-        pending = (async () => {
+      if (!pending || pending.controller.signal.aborted) {
+        const taskParent = AbortSignal.any([state.lifetime.signal, AbortSignal.timeout(40000)]);
+        pending = startSharedTask(async (taskSignal) => {
           if (site === 'classroom' && config.get('CANVAS_TOKEN')) {
-            if (await canvasHttpLogin(state, config, request, stop)) return;
+            if (await canvasHttpLogin(state, config, rawRequest, taskSignal)) return;
           }
-          await silentLogin(site, state, config, stop);
-        })().finally(() => state.pending.delete(site));
+          await silentLogin(site, state, config, taskSignal);
+        }, taskParent);
         state.pending.set(site, pending);
+        const clear = () => {
+          if (state.pending.get(site) === pending) state.pending.delete(site);
+        };
+        pending.onSettled(clear);
       }
       try {
-        await pending;
+        await pending.join(combined);
       } catch (e) {
         combined.throwIfAborted();
         if (e instanceof ServiceError) throw e;
@@ -507,5 +572,5 @@ export function campusAccess(store, env = {}) {
       return send();
     };
   }
-  return { bind, invalidate };
+  return { bind, invalidate, invalidateCanvas };
 }

@@ -5,7 +5,7 @@
 <p><a href="README.md">简体中文</a> · <a href="README.en.md"><b>English</b></a></p>
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-1.7.3-4f8cff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.7.4-4f8cff?style=flat-square">
   <img alt="DSH" src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-1f6feb?style=flat-square">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-2ea44f?style=flat-square"></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Node.js-ESM-f7df1e?style=flat-square">
@@ -19,7 +19,7 @@
 | --- | --- |
 | Repository | <https://github.com/PommesPeter/dsh-sjtu> |
 | DSH Entry | `Settings → SJTU Accounts`, `/sjtu` command, `sjtu` tool |
-| Current Version | `1.7.3` |
+| Current Version | `1.7.4` |
 | Compatibility | `DeepSeek Harness >=0.3.0-rc.4 <0.4.0` · `Node.js ^24.22.3 \|\| >=26.13.1` |
 | License | GPL-3.0-or-later |
 
@@ -39,8 +39,8 @@
 1. Open DeepSeek Harness and navigate to **Plugins** in the sidebar.
 2. Click **Add plugin** → **Install a third-party plugin**.
 3. Enter any officially supported install spec and confirm:
-   - **GitHub repository**: `https://github.com/PommesPeter/dsh-sjtu` or `github:PommesPeter/dsh-sjtu#v1.7.3` (pure Node.js ESM, no build script needed)
-   - **Local `.tgz` archive**: `/path/to/dsh-sjtu-1.7.3.tgz`
+   - **GitHub repository**: `https://github.com/PommesPeter/dsh-sjtu` or `github:PommesPeter/dsh-sjtu#v1.7.4` (pure Node.js ESM, no build script needed)
+   - **Local `.tgz` archive**: `/path/to/dsh-sjtu-1.7.4.tgz`
    - **Local clone directory**: `/path/to/dsh-sjtu`
 
 > Private GitHub repositories require local Git/SSH access; otherwise install from a local `.tgz` archive or cloned directory. To upgrade a third-party plugin in the UI, **uninstall** the old version before installing the new one.
@@ -49,10 +49,10 @@
 
 ```bash
 # Install from a GitHub tag (recommended to pin version)
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.3
+dsh plugin --profile web add github:PommesPeter/dsh-sjtu#v1.7.4
 
 # Or install from a local .tgz archive
-dsh plugin --profile web add ./dsh-sjtu-1.7.3.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.7.4.tgz
 
 # Or install from a local clone directory
 dsh plugin --profile web add ./dsh-sjtu
@@ -101,10 +101,10 @@ These 9 skills plus 1 global `status` operation total **85 operations**. The mod
 - "Compare this course's official syllabus with jCourse reviews from the past two years, separating school requirements from student feedback."
 - "Find emails from the Academic Affairs Office this month and prepare a reply draft for me to review."
 
-- **Timetable cache**: `online_schedule` and `graduate_schedule` fetch live data; `sync_schedule` saves a term into local SQLite for `query_schedule` date queries in `Asia/Shanghai` (pass `semesterStart` if the start date cannot be inferred).
-- **Canvas cache**: Supports live queries as well as local SQLite sync via `refresh_canvas_courses` and `refresh_assignments`, checked with `get_canvas_status`.
-- **Classroom speedup**: When a Canvas token is bound, `v.sjtu.edu.cn` sessions renew via pure HTTP Canvas LTI first (auto-fallback to Playwright), paired with in-memory `classroomCache` and parallel paging.
-- **Mail memory index**: Sync caches metadata for the latest 300 UIDs per folder (previews for the latest 30); pass `online: true` for historical full-text or live queries. Preset uses `mail.sjtu.edu.cn` (IMAP/TLS 993, SMTP/TLS 465).
+- **Timetable cache**: `online_schedule` and `graduate_schedule` fetch live data; `sync_schedule` saves a term into local SQLite for `query_schedule` date queries in `Asia/Shanghai`. Non-contiguous periods like `1,3` stay separate; omitted practice courses (`sjkList`) or irregular weeks mark `coverage.warnings` incomplete; manual `semesterStart` persists per `(account, semester, source)` and can be cleared with `resetSemesterStart: true`.
+- **Canvas concurrency & cache**: Cross-course live assignments/announcements use bounded concurrency (max 4), deterministic sorting, and short-lived pagination snapshots (page 1 is always live; later `offset` pages reuse the snapshot; invalidated on account change, reconnect, refresh, or dispose; failures are never cached). Offline sync (`refresh_canvas_courses`, `refresh_assignments`) recovers reactivated archived courses and surfaces sync status in `query_todos` and `/sjtu todos`.
+- **Classroom speedup & safeguards**: When a Canvas token is bound, `v.sjtu.edu.cn` sessions renew via pure HTTP Canvas LTI first (disconnecting or switching Canvas clears linked classroom session and cache). In-flight requests and shared SSO tasks cancel independently per waiter; pagination enforces page/record caps and duplicate-page detection; transcript paging slices by Unicode code points so emoji are never split.
+- **Mail two-phase sync & draft binding**: Sync publishes the latest 300 UID headers first (concurrent searches hit memory without opening extra connections), then fills up to 30 previews within a time budget; pass `online: true` for historical full-text or live queries. Preset uses `mail.sjtu.edu.cn` (IMAP/TLS 993, SMTP/TLS 465). Drafts record the creating mailbox and block sending after switching mailboxes (legacy unbound drafts still require human confirmation).
 
 </details>
 
@@ -136,11 +136,11 @@ These 9 skills plus 1 global `status` operation total **85 operations**. The mod
 | `SJTU_WEB_STORE` | `keyring` | Credential backend: `keyring` (OS keychain), `memory` (ephemeral), or `server` (external key) |
 | `SJTU_VAULT_KEY` | *(unset)* | Required in `server` mode: 32-byte Base64 key, removed from `process.env` after read |
 | `SJTU_BROWSER` | Auto-detect | Browser channel for jAccount login (e.g. `chrome`, `msedge`) |
-| `SJTU_*` credential vars | *(unset)* | e.g. `SJTU_CANVAS_TOKEN`, override vault values and mark service externally managed |
+| `SJTU_*` credential vars | *(unset)* | e.g. `SJTU_CANVAS_TOKEN`, manage each service as a group and override the vault (partial pairs for Mail/Shuiyuan never mix with vault values) |
 
-- **Credential vault**: `keyring` stores a random 32-byte wrapping key in the OS keychain (`dsh-sjtu` / `vault-v1`) and encrypts credentials at `~/.dsh-sjtu/accounts.bin` (`0600`); `memory` stays in process memory; `server` persists separately at `~/.dsh-sjtu/web/accounts.bin`.
-- **Caches & files**: `canvas.sqlite`, `timetable.sqlite`, `todos.sqlite`, `downloads/`, and `drafts/` under `~/.dsh-sjtu/` are plaintext and account-scoped (preserved on disconnect); `mailCache` and `classroomCache` are in-memory only and cleared on disconnect or exit.
-- **Approvals & sending**: Online writes, personal todo mutations, and custom-directory exports require one-time DSH approval. The model can only save plain-text drafts with `mail_draft`; sending requires local confirmation via `send <draftId>`. Pan uploads accept only regular files inside the downloads directory.
+- **Credential vault**: `keyring` stores a random 32-byte wrapping key in the OS keychain (`dsh-sjtu` / `vault-v1`) and encrypts credentials with cross-process binding generations at `~/.dsh-sjtu/accounts.bin` (`0600`), guarded by a file lock that preserves live-process locks; `memory` stays in process memory (invisible to CLI); `server` persists separately at `~/.dsh-sjtu/web/accounts.bin` (shared by CLI and Web). Paired env vars for Mail (`SJTU_MAIL_USER` + `SJTU_MAIL_PASSWORD`) and Shuiyuan (`SJTU_SHUIYUAN_KEY` + `SJTU_SHUIYUAN_CLIENT_ID`) are managed per service as a group; missing entries fail explicitly without mixing with vault values. Switching or disconnecting Canvas via Web or CLI also clears persisted `v.sjtu.edu.cn` classroom cookies.
+- **Caches & files**: `canvas.sqlite` and `timetable.sqlite` under `~/.dsh-sjtu/` are account-scoped; `todos.sqlite`, `downloads/`, and `drafts/` are locally shared plaintext (drafts record the creating mailbox), preserved on disconnect; `mailCache`, `classroomCache`, and Canvas pagination snapshots are in-memory only and cleared on disconnect or exit.
+- **Approvals & sending**: Online writes, personal todo mutations, and custom-directory exports require one-time DSH approval (secret-free prompts, frozen nested args, account & cross-process generation binding, Canvas dependency for classroom approvals, and pre/post-approval file checks for uploads). The model can only save plain-text drafts with `mail_draft`; sending requires local confirmation via `send <draftId>`. Pan uploads accept only regular files inside downloads, and downloads reject `206`, length mismatches, and login pages.
 - **Boundaries**: Interactive jAccount windows open only on the desktop machine running DSH (headless remote servers cannot open them on a client browser); some JWC articles and campus APIs require campus network or VPN; jCourse enrollments do not modify official registration.
 - **Privacy note**: Enable only on trusted personal DSH instances and never paste passwords, tokens, or cookies into chat. Tool outputs enter conversation context and may be sent to your configured model provider.
 
@@ -185,10 +185,11 @@ npm pack --dry-run
 The source is plain Node.js ESM with no build step; automated tests use mocked accounts and responses and require no live campus credentials.
 
 <details>
-<summary>Expand changelog (1.6.0 – 1.7.3)</summary>
+<summary>Expand changelog (1.6.0 – 1.7.4)</summary>
 
 | Version | Highlights |
 | --- | --- |
+| `1.7.4` | Fixed account changes during approval, concurrent credential updates and timetable caching. Improved Canvas pagination, mail sync, bilingual parameter help and Pan upload checks |
 | `1.7.3` | Fixed `accounts.html` startup freeze caused by a TDZ `ReferenceError` on `state`, and added startup & live locale-switch tests |
 | `1.7.2` | Added automatic bilingual localization (`locale.preference` / `SJTU_LOCALE`) across host, skills, commands, Settings UI, and detail docs |
 | `1.7.1` | Switched to `compact` progressive disclosure (1 `sjtu` tool + 9 `sjtu-*` skills), added HTTP Canvas LTI session renewal and in-memory `classroomCache` |

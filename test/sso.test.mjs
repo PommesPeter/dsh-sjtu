@@ -283,3 +283,127 @@ test('classroom session falls back to headless Chromium if Canvas HTTP LTI fails
   await verifyCampus('classroom', io);
   assert.equal(launchMock.mock.callCount(), 1);
 });
+
+test('campusAccess shared SSO cancels independently per waiter, writes zero cookies when all cancel, retries immediately, and invalidateCanvas persists cookie removal', async (t) => {
+  const dir = await temp(t);
+  const key = randomBytes(32).toString('base64');
+  const disk = serverVault(key, dir);
+  disk.update({ CAMPUS_JAR: snapshot(), CANVAS_TOKEN: 'canvas-shared-token' });
+  t.mock.method(chromium, 'launch', async () => {
+    throw new Error('Chromium should not be launched');
+  });
+
+  let ltiCount = 0;
+  let lastLtiSignal;
+  let releaseLti;
+  let waitLtiStarted = Promise.withResolvers();
+  let classroomAuthorized = false;
+
+  const mockTransport = async (url, opts) => {
+    const u = new URL(url);
+    if (u.origin === 'https://oc.sjtu.edu.cn') {
+      if (u.pathname === '/api/v1/courses') {
+        ltiCount++;
+        lastLtiSignal = opts?.signal;
+        waitLtiStarted.resolve();
+        if (releaseLti) await releaseLti.promise;
+        opts?.signal?.throwIfAborted?.();
+        return Response.json([{ id: 7 }]);
+      }
+      if (u.pathname === '/api/v1/courses/7/tabs') {
+        return Response.json([{ label: '课堂视频', html_url: 'https://oc.sjtu.edu.cn/courses/7/external_tools/1' }]);
+      }
+      if (u.pathname === '/login/session_token') {
+        return Response.json({ session_url: 'https://oc.sjtu.edu.cn/lti/go' });
+      }
+      if (u.pathname === '/lti/go') {
+        return new Response(
+          '<form id="tool_form" method="post" action="https://v.sjtu.edu.cn/lti/cb"><input name="t" value="1"></form>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+    }
+    if (u.origin === 'https://v.sjtu.edu.cn') {
+      if (u.pathname === '/lti/cb') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://v.sjtu.edu.cn/jy-application-resourcemanage-ui/#/?jwt_token=j1' },
+        });
+      }
+      if (u.pathname === '/jy-application-resourcemanage/authority/me') {
+        const hdrs = new Headers(opts?.headers);
+        if (hdrs.get('jwt-token') === 'j1') {
+          classroomAuthorized = true;
+          return Response.json(
+            { code: '0', result: { user: { userName: 'student' } } },
+            { headers: { 'set-cookie': 'v_sess=live; Secure; HttpOnly; Path=/' } },
+          );
+        }
+        if (classroomAuthorized || hdrs.get('Cookie')?.includes('v_sess=live')) {
+          return Response.json({ code: '0', result: { user: { userName: 'student' } } });
+        }
+        return Response.json({ code: -1 }, { status: 500 });
+      }
+    }
+    throw new Error(`Unexpected: ${u.href}`);
+  };
+
+  const access = campusAccess(disk);
+  const config = settings(disk, {});
+  const bind = access.bind(config);
+  const makeIO = (sig) => createIO(sig, { ...config, campus: bind }, dir, mockTransport);
+
+  // 1) Waiter 1 aborts -> Waiter 2 succeeds without aborting underlying transport
+  releaseLti = Promise.withResolvers();
+  waitLtiStarted = Promise.withResolvers();
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const p1 = verifyCampus('classroom', makeIO(c1.signal));
+  const p2 = verifyCampus('classroom', makeIO(c2.signal));
+  await waitLtiStarted.promise;
+  c1.abort();
+  await assert.rejects(p1, { name: 'AbortError' });
+  assert.equal(lastLtiSignal.aborted, false);
+  releaseLti.resolve();
+  await p2;
+  assert.equal(ltiCount, 1);
+
+  // 2) Canvas disconnect removes v.sjtu.edu.cn cookies from persisted vault across reopen
+  access.invalidateCanvas();
+  disk.update({ CANVAS_TOKEN: undefined });
+  const reopened = serverVault(key, dir);
+  assert(!JSON.stringify(reopened.read()).includes('v_sess'));
+  // And does not clobber a switched campus account
+  const otherJar = snapshot('other-campus');
+  reopened.update({ CAMPUS_JAR: otherJar, CAMPUS_BINDING: 'other-binding' });
+  access.invalidateCanvas();
+  assert.equal(reopened.read().CAMPUS_BINDING, 'other-binding');
+
+  // 3) All waiters abort -> underlying signal aborts, 0 cookies persisted, immediate retry succeeds
+  classroomAuthorized = false;
+  disk.update({ CAMPUS_JAR: snapshot(), CAMPUS_BINDING: 'b-retry', CANVAS_TOKEN: 'canvas-shared-token' });
+  access.invalidate();
+  const cfg2 = settings(disk, {});
+  const bind2 = access.bind(cfg2);
+  const mk2 = (sig) => createIO(sig, { ...cfg2, campus: bind2 }, dir, mockTransport);
+  releaseLti = Promise.withResolvers();
+  waitLtiStarted = Promise.withResolvers();
+  const a1 = new AbortController();
+  const a2 = new AbortController();
+  const r1 = verifyCampus('classroom', mk2(a1.signal));
+  const r2 = verifyCampus('classroom', mk2(a2.signal));
+  await waitLtiStarted.promise;
+  a1.abort();
+  await assert.rejects(r1, { name: 'AbortError' });
+  assert.equal(lastLtiSignal.aborted, false);
+  a2.abort();
+  await assert.rejects(r2, { name: 'AbortError' });
+  assert.equal(lastLtiSignal.aborted, true);
+  assert(!JSON.stringify(disk.read()).includes('v_sess'));
+
+  // Immediate retry after last waiter cancels starts a fresh task and succeeds
+  releaseLti = null;
+  waitLtiStarted = Promise.withResolvers();
+  await verifyCampus('classroom', mk2(signal()));
+  assert(JSON.stringify(disk.read()).includes('v_sess'));
+});

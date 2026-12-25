@@ -59,10 +59,17 @@ export const draftTool = {
   },
   async run(args, io) {
     const draft = validate(args, io);
+    let from;
+    try {
+      from = mailUser(io).toLowerCase();
+    } catch {
+      // Allow unbound draft preparation for compatibility with legacy usage.
+    }
+    const stored = from ? { ...draft, from } : draft;
     const draftId = randomUUID();
     const dir = join(io.home, 'drafts');
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(join(dir, `${draftId}.json`), JSON.stringify(draft), {
+    await writeFile(join(dir, `${draftId}.json`), JSON.stringify(stored), {
       flag: 'wx',
       mode: 0o600,
       signal: io.signal,
@@ -71,7 +78,7 @@ export const draftTool = {
       draftId,
       sent: false,
       next: `请用户本人在本机终端运行 dsh plugin --profile web exec dsh-sjtu send ${draftId} 并审阅。`,
-      ...draft,
+      ...stored,
     };
   },
 };
@@ -131,9 +138,16 @@ export async function sendDraft(id, io) {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) io.fail('草稿编号无效。');
   const path = join(io.home, 'drafts', `${id}.json`);
   const data = await readFile(path, 'utf8').catch(() => io.fail('草稿不存在或已提交发送。'));
-  const draft = validate(JSON.parse(data), io);
+  const parsed = JSON.parse(data);
+  const draft = validate(parsed, io);
+  const currentUser = mailUser(io);
+  if (typeof parsed.from === 'string' && parsed.from.trim()) {
+    if (parsed.from.trim().toLowerCase() !== currentUser.toLowerCase()) {
+      io.fail('当前配置的交大邮箱与创建该草稿时的邮箱不一致，已阻止发送，避免误发。');
+    }
+  }
   const message = {
-    from: mailUser(io),
+    from: currentUser,
     to: draft.to.split(', '),
     subject: draft.subject,
     text: draft.text,

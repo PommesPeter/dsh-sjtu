@@ -1,11 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { discourseGrant, verifyAccess } from './auth.mjs';
-import { startCampus, campusAccess } from './campus.mjs';
+import { startCampus, campusAccess, stripClassroomCookies } from './campus.mjs';
 import mailTools, { createMailCache } from './services/mail.mjs';
 import { createClassroomCache } from './services/teaching-classroom.mjs';
-import { groups, settings, vault, serverVault, fail, ServiceError } from './runtime.mjs';
+import { createCanvasActivityCache } from './services/canvas.mjs';
+import { groups, settings, serviceEnvState, resolveStore, fail, ServiceError } from './runtime.mjs';
 
 export const accountPath = '/api/sjtu/accounts';
 // Read the deployment key once; tools and shells must not inherit it.
@@ -59,44 +60,165 @@ const input = z.union([
   }),
 ]);
 
-function memoryStore() {
-  let values = {};
-  return {
-    read: () => ({ ...values }),
-    update: (fields) => {
-      values = { ...values, ...fields };
-    },
-    clear: () => {
-      values = {};
-    },
-  };
-}
-
 // One private store per dsh owner deployment, shared with normal tool execution, not the chat log.
 export function accountManager(env = process.env) {
-  const storage = env.SJTU_WEB_STORE || 'keyring';
-  if (!['memory', 'server', 'keyring'].includes(storage)) fail('不支持的凭据存储模式。');
-  const store =
-    storage === 'server'
-      ? serverVault(env.SJTU_VAULT_KEY ?? (env === process.env ? hostKey : undefined))
-      : storage === 'memory'
-        ? memoryStore()
-        : vault();
+  const { storage, store } = resolveStore(env, {
+    allowMemory: true,
+    vaultKey: env.SJTU_VAULT_KEY ?? (env === process.env ? hostKey : undefined),
+  });
+  const versions = Object.fromEntries(Object.keys(groups).map((k) => [k, 0]));
+  const bump = (key) => {
+    if (Object.hasOwn(versions, key)) versions[key] += 1;
+  };
   const access = campusAccess(store, env);
   const desktop = process.platform !== 'linux' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
   const pending = new Map();
   const active = new Map();
   const mailCache = createMailCache();
   const classroomCache = createClassroomCache();
+  const canvasActivityCache = createCanvasActivityCache();
+  const hashValue = (...parts) => {
+    const hash = createHash('sha256');
+    for (const part of parts) hash.update(String(part));
+    return hash.digest('hex');
+  };
+  function computeServiceState(svc, saved, gens = {}) {
+    const fields = groups[svc] ?? [];
+    const envState = serviceEnvState(svc, env);
+    const values = {};
+    const sources = {};
+    if (envState.managed) {
+      for (const field of fields) {
+        values[field] = env[`SJTU_${field}`];
+        sources[field] = 'env';
+      }
+      if (envState.partial) {
+        return {
+          service: svc,
+          version: versions[svc] ?? 0,
+          generation: null,
+          configured: false,
+          identity: null,
+          fingerprint: hashValue(svc, 'env-partial', ...envState.present),
+        };
+      }
+    } else {
+      for (const field of fields) {
+        values[field] = saved[field];
+        sources[field] = 'store';
+      }
+    }
+    const configured = fields.length > 0 && fields.every((f) => !!values[f]);
+    let identity = null;
+    let fingerprint = null;
+    if (configured) {
+      if (svc === 'campus' && sources.CAMPUS_JAR === 'store' && saved.CAMPUS_BINDING) {
+        identity = hashValue('campus-binding', saved.CAMPUS_BINDING);
+        fingerprint = hashValue('campus', JSON.stringify(sources), saved.CAMPUS_BINDING);
+      } else {
+        identity = hashValue(svc, JSON.stringify(values[fields[0]]));
+        fingerprint = hashValue(
+          svc,
+          JSON.stringify(sources),
+          ...fields.map((f) => JSON.stringify(values[f] ?? null)),
+        );
+      }
+    }
+    return {
+      service: svc,
+      version: versions[svc] ?? 0,
+      generation: envState.managed ? null : (gens[svc] ?? null),
+      configured,
+      identity,
+      fingerprint,
+    };
+  }
+  function needsStoreRead(serviceList) {
+    return serviceList.some((svc) => !serviceEnvState(svc, env).managed);
+  }
+  function readStoreAndGenerations(serviceList) {
+    if (!needsStoreRead(serviceList)) return { saved: {}, gens: {} };
+    const saved = store.read();
+    const gens = typeof store.generations === 'function' ? store.generations() : {};
+    return { saved, gens };
+  }
+  function captureApproval(serviceList) {
+    const list = [...new Set(serviceList)].filter((svc) => Object.hasOwn(groups, svc));
+    const { saved, gens } = readStoreAndGenerations(list);
+    const frozenSaved = {};
+    for (const svc of list) {
+      if (!serviceEnvState(svc, env).managed) {
+        for (const field of groups[svc]) {
+          if (saved[field] !== undefined) {
+            frozenSaved[field] = structuredClone(saved[field]);
+          }
+        }
+      }
+      if (svc === 'campus' && !serviceEnvState('campus', env).managed) {
+        if (saved.CAMPUS_BINDING !== undefined) {
+          frozenSaved.CAMPUS_BINDING = structuredClone(saved.CAMPUS_BINDING);
+        }
+        if (!serviceEnvState('canvas', env).managed && saved.CANVAS_TOKEN !== undefined) {
+          frozenSaved.CANVAS_TOKEN = structuredClone(saved.CANVAS_TOKEN);
+        }
+      }
+    }
+    const frozenEnv = {};
+    for (const fields of Object.values(groups)) {
+      for (const field of fields) {
+        const envKey = `SJTU_${field}`;
+        if (env[envKey] !== undefined) frozenEnv[envKey] = env[envKey];
+      }
+    }
+    const frozenBase = settings({ read: () => frozenSaved }, frozenEnv);
+    const frozenConfig = { ...frozenBase, campus: access.bind(frozenBase) };
+    return {
+      services: list.map((svc) => computeServiceState(svc, frozenSaved, gens)),
+      config: frozenConfig,
+    };
+  }
+  function verifyApproval(snapshot) {
+    if (!snapshot?.services?.length) return true;
+    try {
+      const list = snapshot.services.map((item) => item.service);
+      const { saved, gens } = readStoreAndGenerations(list);
+      for (const prev of snapshot.services) {
+        const curr = computeServiceState(prev.service, saved, gens);
+        if (
+          curr.version !== prev.version ||
+          curr.generation !== prev.generation ||
+          curr.configured !== prev.configured ||
+          curr.identity !== prev.identity ||
+          curr.fingerprint !== prev.fingerprint
+        )
+          return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const config = () => {
     const base = settings(store, env);
     return { ...base, campus: access.bind(base) };
   };
-  const managed = (key) => groups[key].some((field) => !!env['SJTU_' + field]);
+  const managed = (key) => serviceEnvState(key, env).managed;
   const status = () => {
     const { configured } = config().status();
     const services = Object.fromEntries(
-      Object.entries(configured).map(([key, configured]) => [key, { configured, managed: managed(key) }]),
+      Object.entries(configured).map(([key, isConfigured]) => {
+        const envState = serviceEnvState(key, env);
+        return [
+          key,
+          {
+            configured: isConfigured,
+            managed: envState.managed,
+            ...(envState.partial
+              ? { incomplete: true, missing: envState.missing.map((f) => `SJTU_${f}`) }
+              : {}),
+          },
+        ];
+      }),
     );
     return {
       ok: true,
@@ -120,15 +242,34 @@ export function accountManager(env = process.env) {
       fail('此项由服务器环境变量管理，请在部署端更新。');
     const fields = groups[key];
     if (action === 'disconnect') {
+      bump(key);
       active.get(key)?.abort();
       if (key === 'mail') mailCache.clear();
+      if (key === 'canvas') {
+        canvasActivityCache.clear();
+        classroomCache.clear();
+        access.invalidateCanvas?.();
+      }
       if (key === 'campus') {
         classroomCache.clear();
         access.invalidate();
       }
       await release(key);
-      if (fields.some((k) => store.read()[k]))
+      if (key === 'canvas') {
+        store.update((saved) => {
+          const next = { CANVAS_TOKEN: undefined };
+          if (!serviceEnvState('campus', env).managed && saved?.CAMPUS_JAR) {
+            const cleaned = stripClassroomCookies(saved.CAMPUS_JAR);
+            if (cleaned) {
+              next.CAMPUS_JAR = cleaned;
+              if (saved.CAMPUS_BINDING) next.CAMPUS_BINDING = saved.CAMPUS_BINDING;
+            }
+          }
+          return next;
+        });
+      } else if (fields.some((k) => store.read()[k])) {
         store.update(Object.fromEntries(fields.map((k) => [k, undefined])));
+      }
       return { ...status(), message: '已清除此实例的绑定。如需撤销站点授权，请在原站操作。' };
     }
     if (action === 'cancel') {
@@ -181,6 +322,7 @@ export function accountManager(env = process.env) {
             .then((fields) => {
               signal.throwIfAborted();
               store.update(fields);
+              bump('campus');
               classroomCache.clear();
               access.invalidate();
             })
@@ -212,11 +354,39 @@ export function accountManager(env = process.env) {
         await release(key);
       } else if (key === 'mail') values = { MAIL_USER: data.user, MAIL_PASSWORD: data.password };
       else values = { [fields[0]]: data.token };
+      const priorCampusBinding =
+        key === 'canvas' && !serviceEnvState('campus', env).managed ? store.read().CAMPUS_BINDING : undefined;
       await verifyAccess(key, values, stop);
       stop.throwIfAborted();
       if (action === 'connect') {
-        store.update(values);
+        if (key === 'canvas') {
+          store.update((saved) => {
+            const next = { ...values };
+            if (
+              !serviceEnvState('campus', env).managed &&
+              saved?.CAMPUS_JAR &&
+              (!saved.CAMPUS_BINDING ||
+                priorCampusBinding === undefined ||
+                saved.CAMPUS_BINDING === priorCampusBinding)
+            ) {
+              const cleaned = stripClassroomCookies(saved.CAMPUS_JAR);
+              if (cleaned) {
+                next.CAMPUS_JAR = cleaned;
+                if (saved.CAMPUS_BINDING) next.CAMPUS_BINDING = saved.CAMPUS_BINDING;
+              }
+            }
+            return next;
+          });
+        } else {
+          store.update(values);
+        }
+        bump(key);
         if (key === 'mail') mailCache.clear();
+        if (key === 'canvas') {
+          canvasActivityCache.clear();
+          classroomCache.clear();
+          access.invalidateCanvas?.();
+        }
       }
       return {
         ...status(),
@@ -267,12 +437,23 @@ export function accountManager(env = process.env) {
     }
   }
   async function dispose() {
+    for (const key of Object.keys(versions)) bump(key);
     for (const ctrl of active.values()) ctrl.abort();
     await Promise.all([...pending.keys()].map(release));
     access.invalidate();
     mailCache.clear();
     classroomCache.clear();
+    canvasActivityCache.clear();
     if (storage === 'memory') store.clear();
   }
-  return { config, handle, dispose, mailCache, classroomCache };
+  return {
+    config,
+    handle,
+    dispose,
+    mailCache,
+    classroomCache,
+    canvasActivityCache,
+    captureApproval,
+    verifyApproval,
+  };
 }

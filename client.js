@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
           document.documentElement.lang ||
           navigator.language ||
           'en';
-        return /^zh\b/i.test(raw);
+        return /^zh(?:$|[-_.@])/i.test(String(raw).trim());
       };
       const t = (zh, en) => (isZh() ? zh : en);
 

@@ -163,10 +163,11 @@ function summary(row, attachments = parts(row.bodyStructure).attachments) {
   };
 }
 
-async function syncFolder(client, folder, state, signal) {
+async function syncFolder(client, folder, state, signal, previewBudgetMs = 10_000) {
   const { box, uidValidity } = await openFolder(client, folder, state);
   signal.throwIfAborted();
   const previous = state.folders.get(folder);
+  const sameValidity = previous?.uidValidity === uidValidity;
   // Freeze the high-water mark. A range ending in '*' could include new arrivals or
   // an older last message when all UIDs inside the requested window were expunged.
   const lastUid = Number(box.uidNext ?? (box.exists === 0 ? 1 : NaN)) - 1;
@@ -176,6 +177,7 @@ async function syncFolder(client, folder, state, signal) {
   const rows = box.exists === 0 ? [] : await client.fetchAll(`${firstUid}:${lastUid}`, fields, { uid: true });
   signal.throwIfAborted();
   const items = new Map();
+  const previewTargets = [];
   for (const row of rows.sort((a, b) => b.uid - a.uid)) {
     if (!Number.isInteger(row.uid) || row.uid < firstUid || row.uid > lastUid || row.flags?.has('\\Deleted'))
       continue;
@@ -183,30 +185,41 @@ async function syncFolder(client, folder, state, signal) {
     const item = {
       ...summary(row, attachments),
       arrivalDay: arrivalDay(row.internalDate ?? row.envelope?.date),
-      snippet: previous?.items.get(row.uid)?.snippet ?? null,
+      snippet: sameValidity ? (previous?.items.get(row.uid)?.snippet ?? null) : null,
     };
-    // Fetch a small decoded prefix only, never an attachment or the entire MIME source.
     if (!item.snippet && body && items.size < 30) {
-      try {
-        const { content } = await client.download(row.uid, body, {
-          uid: true,
-          chunkSize: 4096,
-          maxBytes: 4096,
-        });
-        if (content) {
-          const text = (await buffer(content)).toString('utf8');
-          item.snippet = snippet(isHtml ? htmlText(text) : text);
-        }
-      } catch {
-        // A malformed or unavailable preview does not invalidate the header snapshot.
-      }
-      signal.throwIfAborted();
+      previewTargets.push({ uid: row.uid, body, isHtml, item });
     }
     items.set(row.uid, item);
   }
+  // Phase 1: publish header snapshot immediately so concurrent searches never open extra connections.
   const syncedAt = new Date().toISOString();
   const snapshot = { folder, uidValidity, firstUid, lastUid, items, syncedAt, refreshFailed: false };
   state.folders.set(folder, snapshot);
+  // Phase 2: fill up to 30 previews within the configured time budget.
+  const deadline = Date.now() + previewBudgetMs;
+  for (const target of previewTargets) {
+    signal.throwIfAborted();
+    if (Date.now() >= deadline) break;
+    if (state.folders.get(folder) !== snapshot) break;
+    try {
+      const { content } = await client.download(target.uid, target.body, {
+        uid: true,
+        chunkSize: 4096,
+        maxBytes: 4096,
+      });
+      signal.throwIfAborted();
+      if (state.folders.get(folder) !== snapshot) break;
+      if (content) {
+        const text = (await buffer(content)).toString('utf8');
+        if (state.folders.get(folder) !== snapshot) break;
+        target.item.snippet = snippet(target.isHtml ? htmlText(text) : text);
+      }
+    } catch {
+      signal.throwIfAborted();
+      // A malformed or unavailable preview does not invalidate the header snapshot.
+    }
+  }
   return { folder, uidValidity, syncedAt, coverage: coverage(snapshot) };
 }
 
@@ -238,7 +251,7 @@ async function sync(args, io) {
       const failedFolders = [];
       for (const folder of paths) {
         try {
-          folders.push(await syncFolder(client, folder, state, request.signal));
+          folders.push(await syncFolder(client, folder, state, request.signal, io.mailPreviewBudgetMs));
         } catch {
           request.signal.throwIfAborted();
           const previous = state.folders.get(folder);

@@ -212,3 +212,96 @@ test('导出 Markdown 和文件到绝对目录，保留格式及安全链接，�
     /javascript:|private-secret|mock-canvas-bearer|X-Amz-Signature/,
   );
 });
+
+test('refresh_assignments picks up reactivated archived courses, updates archive flag, and keeps offline index and failed branches', async (t) => {
+  const { cachedAssignmentsState } = await import('../services/canvas.mjs');
+  const io = await fixture(t);
+
+  // Initial sync: course 1 active, course 3 archived.
+  const initOnline = io((path) => {
+    if (path === 'courses') return json([courses[0], courses[2]]);
+    if (path === 'courses/3/files') return json([{ id: 31, filename: '旧资料.pdf' }]);
+    return json([]);
+  });
+  await run(initOnline, 'refresh_canvas_courses');
+  await run(initOnline, 'refresh_canvas_course', { courseId: 3 });
+  assert.equal((await run(io(), 'list_canvas_courses')).total, 1);
+
+  // Course 3 is explicitly reactivated on /courses?enrollment_state=active, while course 1 fails assignment fetch.
+  const reactivated = io((path, params) => {
+    if (path === 'courses') {
+      assert.equal(params.get('enrollment_state'), 'active');
+      return json([
+        { id: 1, name: '线代', workflow_state: 'available', archived: false },
+        { id: 3, name: '历史课（重开）', workflow_state: 'available', archived: false },
+      ]);
+    }
+    if (path === 'courses/1/assignments') return denied();
+    if (path === 'courses/3/assignments') {
+      return json([
+        {
+          id: 301,
+          name: '重开作业',
+          submission: { workflow_state: 'unsubmitted' },
+          due_at: '2026-12-01T02:00:00Z',
+        },
+      ]);
+    }
+    return json([]);
+  });
+  const sync = await run(reactivated, 'refresh_assignments');
+  assert.match(sync.error, /1/);
+  assert.equal(sync.total, 1);
+
+  // Course 3 is now active in local courses directory, AND its offline file index is preserved.
+  const listed = await run(io(), 'list_canvas_courses');
+  assert.deepEqual(listed.items.map((c) => c.id), [1, 3]);
+  assert.equal(listed.items.find((c) => c.id === 3).archived, false);
+  const sources = await run(io(), 'search_canvas_sources', { courseId: 3, kind: 'file' });
+  assert.equal(sources.items[0].title, '旧资料.pdf');
+
+  // cachedAssignments stays an Array; cachedAssignmentsState surfaces syncedAt & partial error.
+  const arr = await cachedAssignments(io());
+  assert(Array.isArray(arr));
+  assert.deepEqual(arr.map((a) => a.id), ['3:301']);
+  const state = await cachedAssignmentsState(io());
+  assert.equal(state.configured, true);
+  assert.ok(state.syncedAt);
+  assert.match(state.error, /1/);
+  assert.deepEqual(state.items.map((a) => a.id), ['3:301']);
+});
+
+test('refresh_assignments uses bounded concurrency <= 4 and aborts atomically on 401 without overwriting cache', async (t) => {
+  const io = await fixture(t);
+  const many = Array.from({ length: 10 }, (_, i) => ({
+    id: i + 1,
+    name: `课程${i + 1}`,
+    workflow_state: 'available',
+  }));
+  let active = 0;
+  let maxActive = 0;
+  const seed = io(async (path) => {
+    if (path === 'courses') return json(many);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((r) => {
+      setTimeout(r, 8);
+    });
+    active--;
+    const cid = Number(path.split('/')[1]);
+    return json([{ id: cid * 10, name: `作业${cid}`, submission: { workflow_state: 'unsubmitted' } }]);
+  });
+  const ok = await run(seed, 'refresh_assignments');
+  assert.equal(ok.total, 10);
+  assert(maxActive > 1 && maxActive <= 4, `expected concurrency in 2..4, got ${maxActive}`);
+
+  // 401 during refresh must fail and keep previous 10 cached assignments intact
+  const fail401 = io((path) => {
+    if (path === 'courses') return json(many);
+    if (path === 'courses/3/assignments') return new Response(null, { status: 401 });
+    return json([]);
+  });
+  await assert.rejects(run(fail401, 'refresh_assignments'), /令牌已失效/);
+  const kept = await cachedAssignments(io());
+  assert.equal(kept.length, 10);
+});

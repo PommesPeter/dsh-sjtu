@@ -67,15 +67,31 @@ export function campusCommand(tools, makeIO, getLang = () => 'zh') {
             break;
           }
           case 'todos': {
-            const { items, total } = await run('query_todos', { query: input });
-            text = total
-              ? (isEn
-                  ? `${total} total, showing ${items.length}\n`
-                  : `共 ${total} 条，显示 ${items.length} 条\n`) +
-                items.map((t) => `${t.status === 'done' ? '✓' : '○'} ${t.title} ｜ ${t.id}`).join('\n')
-              : isEn
-                ? 'No todos yet. Use /sjtu add <title> to create one.'
-                : '暂无待办。使用 /sjtu add 标题 新建。';
+            const { items, total, canvas } = await run('query_todos', { query: input });
+            const canvasNote = !canvas?.configured
+              ? ''
+              : !canvas.syncedAt
+                ? isEn
+                  ? '\nCanvas assignments: not synced yet (run sjtu_refresh_assignments first)'
+                  : '\nCanvas 作业：尚未同步（请先运行 sjtu_refresh_assignments）'
+                : canvas.error
+                  ? isEn
+                    ? canvas.failedCourses?.length
+                      ? `\nCanvas assignments: partially failed (${canvas.syncedAt}) — courses ${canvas.failedCourses.join(', ')} failed; kept cached items.`
+                      : `\nCanvas assignments: partially failed (${canvas.syncedAt}); kept cached items.`
+                    : `\nCanvas 作业：部分同步失败（${canvas.syncedAt}）— ${canvas.error}`
+                  : isEn
+                    ? `\nCanvas assignments synced at: ${canvas.syncedAt}`
+                    : `\nCanvas 作业同步时间：${canvas.syncedAt}`;
+            text =
+              (total
+                ? (isEn
+                    ? `${total} total, showing ${items.length}\n`
+                    : `共 ${total} 条，显示 ${items.length} 条\n`) +
+                  items.map((t) => `${t.status === 'done' ? '✓' : '○'} ${t.title} ｜ ${t.id}`).join('\n')
+                : isEn
+                  ? 'No todos yet. Use /sjtu add <title> to create one.'
+                  : '暂无待办。使用 /sjtu add 标题 新建。') + canvasNote;
             break;
           }
           case 'add': {

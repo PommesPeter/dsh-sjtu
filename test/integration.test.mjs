@@ -41,6 +41,42 @@ test('human command manages local tasks without a model or Canvas binding in zh 
   assert((await send(' todos')).text.includes('No todos yet'));
 });
 
+test('/sjtu todos shows Canvas unsynced, partial failure and syncedAt status in zh and en', async (t) => {
+  const dir = await temp(t);
+  const signal = AbortSignal.timeout(10000);
+  let lang = 'zh';
+  let canvasState = { configured: true, syncedAt: null, error: null, items: [] };
+  const command = campusCommand(
+    todos,
+    () => {
+      const io = createIO(signal, settings({ read: () => ({}) }, {}), dir);
+      io.cachedAssignmentsState = async () => canvasState;
+      return io;
+    },
+    () => lang,
+  );
+  const send = (rawInput) => command.handler({ rawInput, signal });
+
+  assert.match((await send(' todos')).text, /尚未同步/);
+  lang = 'en';
+  assert.match((await send(' todos')).text, /not synced yet/i);
+
+  const syncedAt = '2026-12-01T08:00:00.000Z';
+  canvasState = { configured: true, syncedAt, error: '课程 2 失败', failedCourses: [2], items: [] };
+  lang = 'zh';
+  assert.match((await send(' todos')).text, /部分同步失败.*2026-12-01T08:00:00.000Z/);
+  lang = 'en';
+  const enPartial = (await send(' todos')).text;
+  assert.match(enPartial, /partially failed.*2026-12-01T08:00:00.000Z.*courses 2/i);
+  assert.doesNotMatch(enPartial, /课程/);
+
+  canvasState = { configured: true, syncedAt, error: null, items: [] };
+  lang = 'zh';
+  assert.match((await send(' todos')).text, /Canvas 作业同步时间：2026-12-01T08:00:00.000Z/);
+  lang = 'en';
+  assert.match((await send(' todos')).text, /Canvas assignments synced at: 2026-12-01T08:00:00.000Z/);
+});
+
 test('standalone registration protects arbitrary export directories and personal data changes', async (t) => {
   const oldStore = process.env.SJTU_WEB_STORE;
   t.after(() => {

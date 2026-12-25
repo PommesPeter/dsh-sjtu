@@ -1,19 +1,22 @@
 import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools';
 import { HarnessError } from '@deepseek-ai/dsh-error';
-import canvas, { cachedAssignments } from './services/canvas.mjs';
+import canvas, { cachedAssignments, cachedAssignmentsState } from './services/canvas.mjs';
 import todo from './services/todo.mjs';
 import { campusCommand } from './commands.mjs';
 import community, { changes as communityChanges } from './services/community.mjs';
 import teaching from './services/teaching.mjs';
 import mail from './services/mail.mjs';
-import pan, { changes as panChanges } from './services/pan.mjs';
-import { createIO, ServiceError } from './runtime.mjs';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import pan, { changes as panChanges, captureUploadSnapshot, verifyUploadMetadata } from './services/pan.mjs';
+import { createIO, home, ServiceError } from './runtime.mjs';
 import { accountManager, accountPath } from './accounts.mjs';
 import {
   buildCatalog,
   buildSystemGuidance,
   describeOperation,
   formatSignature,
+  localizeParameters,
   normalizeLang,
   operationDescription,
 } from './catalog.mjs';
@@ -35,12 +38,43 @@ const APPROVAL_OPS = new Set([
   'sjtu_link_canvas_source',
 ]);
 
-function toolkit(signal, accounts) {
-  const io = createIO(signal, accounts.config());
+function toolkit(signal, accounts, configOverride) {
+  const io = createIO(signal, configOverride ?? accounts.config());
   io.cachedAssignments = () => cachedAssignments(io);
+  io.cachedAssignmentsState = () => cachedAssignmentsState(io);
   io.mailCache = accounts.mailCache;
   io.classroomCache = accounts.classroomCache;
+  io.canvasActivityCache = accounts.canvasActivityCache;
   return io;
+}
+
+function approvalServices(entry) {
+  if (entry.domain === 'todo' || entry.domain === 'system') return [];
+  if (entry.domain === 'jcourse') return entry.op.startsWith('jcourse_') ? ['jcourse'] : ['campus'];
+  if (entry.domain === 'shuiyuan') return ['shuiyuan'];
+  if (entry.domain === 'canvas') return ['canvas'];
+  if (entry.domain === 'mail') return ['mail'];
+  if (entry.domain === 'classroom') return ['campus', 'canvas'];
+  if (entry.domain === 'pan' || entry.domain === 'academics') return ['campus'];
+  if (entry.domain === 'curriculum')
+    return entry.op === 'jwc_notices' || entry.op === 'jwc_notice' ? [] : ['campus'];
+  return [];
+}
+
+function formatApprovalBinding(snapshot, en) {
+  if (!snapshot?.services?.length) return '';
+  const summary = snapshot.services
+    .map((s) =>
+      en
+        ? `${s.service} (${s.configured ? 'bound' : 'unbound'})`
+        : `${s.service}（${s.configured ? '已绑定' : '未绑定'}）`,
+    )
+    .join(', ');
+  return en ? `\nBinding: ${summary}` : `\n账号绑定：${summary}`;
+}
+
+function operationKind(entry, opArgs) {
+  return entry && (entry.approval || entry.mutates || opArgs?.directory !== undefined) ? 'edit' : 'read';
 }
 
 class CampusError extends HarnessError {}
@@ -69,6 +103,7 @@ function detectLocale(settingsService) {
   }
   const fallback =
     process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
     process.env.LANG ||
     Intl.DateTimeFormat().resolvedOptions().locale ||
     'en';
@@ -136,7 +171,10 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
   const { agent, callId, signal } = exec;
   signal.throwIfAborted();
   validateOperationArgs(entry, opArgs, lang);
-  const needsApproval = entry.approval || opArgs.directory !== undefined;
+  const frozenArgs = structuredClone(opArgs);
+  const needsApproval = entry.approval || frozenArgs.directory !== undefined;
+  let executionConfig;
+  let uploadSnapshot;
   if (needsApproval) {
     const approval = ctx.get('approval');
     if (!approval || !agent) {
@@ -145,15 +183,38 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
         'APPROVAL_UNAVAILABLE',
       );
     }
+    const services = approvalServices(entry);
+    let snapshot = null;
+    if (services.length > 0) {
+      try {
+        snapshot = accounts.captureApproval(services);
+      } catch (error) {
+        if (error instanceof ServiceError) throw new CampusError(error.message, 'SJTU_SERVICE');
+        throw new CampusError(
+          en ? 'Unable to read account binding; action cancelled.' : '无法读取账号绑定状态，未执行操作。',
+          'SJTU_REQUEST',
+        );
+      }
+    }
+    const isPanUpload = entry.legacyName === 'sjtu_pan_upload';
+    if (isPanUpload) {
+      try {
+        uploadSnapshot = await captureUploadSnapshot(frozenArgs.filename, home, signal);
+      } catch (err) {
+        signal.throwIfAborted();
+        uploadSnapshot = { exists: false, error: err instanceof ServiceError ? err.message : null };
+      }
+    }
     const desc = operationDescription(entry, lang);
+    const binding = formatApprovalBinding(snapshot, en);
     const decision = await approval.request({
       agent,
       toolName: entry.legacyName,
       callId,
       signal,
       reason: en
-        ? `Approve SJTU operation ${entry.legacyName}? ${desc}\n${JSON.stringify(opArgs, null, 2)}`
-        : `确认执行交大操作 ${entry.legacyName}？${desc}\n${JSON.stringify(opArgs, null, 2)}`,
+        ? `Approve SJTU operation ${entry.legacyName}? ${desc}${binding}\n${JSON.stringify(frozenArgs, null, 2)}`
+        : `确认执行交大操作 ${entry.legacyName}？${desc}${binding}\n${JSON.stringify(frozenArgs, null, 2)}`,
     });
     signal.throwIfAborted();
     if (decision !== 'allowed-once') {
@@ -162,9 +223,43 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
         'APPROVAL_REJECTED',
       );
     }
+    if (snapshot && !accounts.verifyApproval(snapshot)) {
+      throw new CampusError(
+        en
+          ? 'Account binding changed, disconnected, or reconnected while awaiting approval; approval invalidated. Please retry.'
+          : '审批等待期间账号绑定已变更、注销或重新连接，本次审批已失效，请重新发起操作。',
+        'APPROVAL_INVALIDATED',
+      );
+    }
+    if (isPanUpload) {
+      if (!uploadSnapshot.exists) {
+        const nowExists = await lstat(join(home, 'downloads', frozenArgs.filename)).catch(() => null);
+        if (nowExists) {
+          throw new CampusError(
+            en
+              ? 'Local file appeared while awaiting approval; approval invalidated. No upload started.'
+              : '审批等待期间本机文件发生变化，本次审批已失效，未开始上传。',
+            'APPROVAL_INVALIDATED',
+          );
+        }
+        throw new CampusError(uploadSnapshot.error || '下载目录中没有这个文件。', 'SJTU_SERVICE');
+      }
+      const intact = await verifyUploadMetadata(uploadSnapshot, signal);
+      if (!intact) {
+        throw new CampusError(
+          en
+            ? 'Local file changed or was replaced while awaiting approval; approval invalidated. No upload started.'
+            : '审批等待期间本机文件已变更或被替换，本次审批已失效，未开始上传。',
+          'APPROVAL_INVALIDATED',
+        );
+      }
+    }
+    if (snapshot) executionConfig = snapshot.config;
   }
   try {
-    const result = await entry.spec.run(opArgs, toolkit(signal, accounts));
+    const io = toolkit(signal, accounts, executionConfig);
+    if (uploadSnapshot?.exists) io.uploadSnapshot = uploadSnapshot;
+    const result = await entry.spec.run(structuredClone(frozenArgs), io);
     signal.throwIfAborted();
     // JSON transport drops optional undefined fields before dsh's lossless output check.
     return JSON.parse(JSON.stringify(result));
@@ -188,11 +283,22 @@ function registerFlat(ctx, entry, accounts, getLang) {
   const { spec, approval, legacyName } = entry;
   const lang = getLang();
   const en = lang === 'en';
-  const desc = operationDescription(entry, lang) + (approval ? (en ? ' Requires one-time approval.' : ' 需要用户逐次审批。') : '');
+  const hasConditionalApproval = !approval && Object.hasOwn(spec.parameters ?? {}, 'directory');
+  const desc =
+    operationDescription(entry, lang) +
+    (approval
+      ? en
+        ? ' Requires one-time approval.'
+        : ' 需要用户逐次审批。'
+      : hasConditionalApproval
+        ? en
+          ? ' Requires one-time approval when directory is set.'
+          : ' 传入 directory 时需要用户逐次审批。'
+        : '');
   return ctx.tools.register(
     defineTool({
       name: legacyName,
-      parameters: spec.parameters,
+      parameters: localizeParameters(spec.parameters, lang),
       description: desc,
       output: {
         schema: { type: 'object', properties: {}, additionalProperties: true },
@@ -202,7 +308,7 @@ function registerFlat(ctx, entry, accounts, getLang) {
       presentCall: (args) => ({
         card: 'generic',
         title: `${getLang() === 'en' ? 'SJTU' : '交大'} · ${entry.domain}/${entry.op}`,
-        kind: approval ? 'edit' : 'read',
+        kind: operationKind(entry, args),
         ...(args && Object.keys(args).length ? { rawInput: args } : {}),
       }),
       execute: (args, exec) => runOperation(ctx, accounts, entry, args, exec, getLang()),
@@ -363,7 +469,7 @@ function registerCompact(ctx, catalog, accounts, getLang) {
           title: entry
             ? `${isEn ? 'SJTU' : '交大'} · ${entry.domain}/${entry.op}`
             : `${isEn ? 'SJTU' : '交大'} · ${input?.op ?? ''}`,
-          kind: entry?.approval ? 'edit' : 'read',
+          kind: operationKind(entry, input?.args),
           ...(input?.args && Object.keys(input.args).length ? { rawInput: input.args } : {}),
         };
       },

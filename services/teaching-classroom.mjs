@@ -1,5 +1,6 @@
 // Course discovery, recording and transcript protocol adapted from Dela's sjtu/classroom.
 import { z } from 'zod';
+import { startSharedTask } from '../runtime.mjs';
 import { exportDirectory, tool } from './teaching-site.mjs';
 
 const api = 'https://v.sjtu.edu.cn/jy-application-resourcemanage';
@@ -17,10 +18,13 @@ const VIDEOS_TTL_MS = 120_000;
 const TRANSCRIPT_TTL_MS = 300_000;
 const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
 const MAX_TRANSCRIPT_ENTRIES = 8;
+const MAX_PAGES = 50;
+const MAX_RECORDS = 10_000;
 
-function emptyClassroomState(accountId) {
+function emptyClassroomState(scopeKey) {
   return {
-    accountId,
+    scopeKey,
+    controller: new AbortController(),
     verifiedUntil: 0,
     courses: null,
     coursesInflight: null,
@@ -31,15 +35,28 @@ function emptyClassroomState(accountId) {
   };
 }
 
+function scopeKeyOf(io) {
+  const campusId = io.account?.('campus') ?? '__default__';
+  const canvasId = io.account?.('canvas') ?? '';
+  return `${campusId}\0${canvasId}`;
+}
+
 export function createClassroomCache() {
   let state = emptyClassroomState(null);
   return {
     scope(io) {
-      const accountId = io.account?.('campus') ?? '__default__';
-      if (state.accountId !== accountId) state = emptyClassroomState(accountId);
+      const scopeKey = scopeKeyOf(io);
+      if (state.scopeKey !== scopeKey) {
+        state.controller.abort();
+        state = emptyClassroomState(scopeKey);
+      }
       return state;
     },
+    isCurrent(target) {
+      return Boolean(target) && state === target && !target.controller.signal.aborted;
+    },
     clear() {
+      state.controller.abort();
       state = emptyClassroomState(null);
     },
   };
@@ -49,14 +66,45 @@ function cacheState(io) {
   return io.classroomCache ? io.classroomCache.scope(io) : null;
 }
 
+function isCurrentState(io, target) {
+  if (!target) return true;
+  if (io.signal?.aborted || target.controller.signal.aborted) return false;
+  if (typeof io.classroomCache?.isCurrent === 'function') {
+    return io.classroomCache.isCurrent(target) && target.scopeKey === scopeKeyOf(io);
+  }
+  return true;
+}
+
+function assertCurrent(io, originState) {
+  io.signal?.throwIfAborted();
+  if (originState && !isCurrentState(io, originState)) {
+    originState.controller.signal.throwIfAborted();
+    throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
 function parse(io, schema, data) {
   const result = schema.safeParse(data);
   if (!result.success) io.fail(formatError);
   return result.data;
 }
 
-async function request(io, path) {
-  const response = await io.campus(api + path, { headers });
+async function request(io, path, originState) {
+  const state = originState !== undefined ? originState : cacheState(io);
+  assertCurrent(io, state);
+  const response = await io.campus(api + path, {
+    headers,
+    ...(io.signal ? { signal: io.signal } : {}),
+  });
+  const resetVerified = () => {
+    if (state && isCurrentState(io, state)) {
+      state.verifiedUntil = 0;
+    }
+  };
+  if (io.signal?.aborted || (state && !isCurrentState(io, state))) {
+    await response.body?.cancel().catch(() => {});
+    assertCurrent(io, state);
+  }
   if (!response.ok) {
     await response.body?.cancel();
     // The identity endpoint also uses HTTP 500 for expired sessions.
@@ -64,21 +112,20 @@ async function request(io, path) {
       [301, 302, 303, 307, 308, 401, 403].includes(response.status) ||
       (path === '/authority/me' && response.status === 500)
     ) {
-      const state = cacheState(io);
-      if (state) state.verifiedUntil = 0;
+      resetVerified();
       io.fail(loginError);
     }
     io.fail('交大视频请求失败，请稍后再试。');
   }
   const payload = await response.json().catch(() => {
-    const state = cacheState(io);
-    if (state) state.verifiedUntil = 0;
+    assertCurrent(io, state);
+    resetVerified();
     io.fail(loginError);
   });
+  assertCurrent(io, state);
   if (!payload || typeof payload !== 'object') io.fail(formatError);
   if ([401, 403].includes(payload.status) || String(payload.code) === '-1') {
-    const state = cacheState(io);
-    if (state) state.verifiedUntil = 0;
+    resetVerified();
     io.fail(loginError);
   }
   // The transcript endpoint signals a missing transcript with dataOk:false and data:null.
@@ -100,15 +147,18 @@ async function request(io, path) {
   return payload;
 }
 
-export async function checkLogin(io, { force = false } = {}) {
-  const state = cacheState(io);
-  if (!force && state && Date.now() < state.verifiedUntil) return;
-  const identity = await request(io, '/authority/me');
+export async function checkLogin(io, { force = false, originState } = {}) {
+  const state = originState !== undefined ? originState : cacheState(io);
+  if (!force && state && isCurrentState(io, state) && Date.now() < state.verifiedUntil) return;
+  const identity = await request(io, '/authority/me', state);
+  assertCurrent(io, state);
   if (String(identity.code) !== '0' || !identity.result?.user) {
-    if (state) state.verifiedUntil = 0;
+    if (state && isCurrentState(io, state)) state.verifiedUntil = 0;
     io.fail(loginError);
   }
-  if (state) state.verifiedUntil = Date.now() + LOGIN_TTL_MS;
+  if (state && isCurrentState(io, state)) {
+    state.verifiedUntil = Date.now() + LOGIN_TTL_MS;
+  }
 }
 
 function validatePageData(io, payload, page) {
@@ -122,31 +172,51 @@ function validatePageData(io, payload, page) {
     data.rowCount === 0 &&
     data.pageCount === 0
   )
-    return { empty: true, records: [], pageCount: 0 };
+    return { empty: true, records: [], pageCount: 0, rowCount: 0 };
   if (
     !Array.isArray(data?.records) ||
-    (data.pageCount !== undefined && (!Number.isSafeInteger(data.pageCount) || data.pageCount < 0))
+    (data.pageCount !== undefined && (!Number.isSafeInteger(data.pageCount) || data.pageCount < 0)) ||
+    (data.rowCount !== undefined && (!Number.isSafeInteger(data.rowCount) || data.rowCount < 0))
   )
     io.fail(formatError);
-  return { empty: false, records: data.records, pageCount: data.pageCount };
+  if (data.rowCount !== undefined && (data.rowCount > MAX_RECORDS || (data.rowCount === 0 && data.records.length > 0))) {
+    io.fail(formatError);
+  }
+  return { empty: false, records: data.records, pageCount: data.pageCount, rowCount: data.rowCount };
 }
 
-async function allPages(io, path, filters, { parallel = false } = {}) {
+async function allPages(io, path, filters, { parallel = false, originState } = {}) {
   const fetchPage = async (page) => {
     const query = new URLSearchParams({
       ...filters,
       'page.pageIndex': String(page),
       'page.pageSize': '1000',
     });
-    const payload = await request(io, `/v1/${path}?${query}`);
+    const payload = await request(io, `/v1/${path}?${query}`, originState);
+    assertCurrent(io, originState);
     return validatePageData(io, payload, page);
   };
+  const pageSignature = (records) =>
+    JSON.stringify(
+      records.map((r) => [
+        r?.id ?? null,
+        r?.teclId ?? null,
+        r?.courBeginTime ?? null,
+        r?.acteId ?? null,
+        r?.subjCode ?? null,
+        r?.subjName ?? null,
+      ]),
+    );
   const first = await fetchPage(1);
   if (first.empty) return [];
+  if (first.pageCount !== undefined && first.pageCount > MAX_PAGES) io.fail(formatError);
+  if (first.records.length > MAX_RECORDS) io.fail(formatError);
   if (first.pageCount === undefined ? first.records.length < 1000 : 1 >= first.pageCount) {
+    if (first.rowCount !== undefined && first.records.length !== first.rowCount) io.fail(formatError);
     return [...first.records];
   }
   if (!first.records.length) io.fail(formatError);
+  const seenPages = new Set([pageSignature(first.records)]);
   if (parallel && first.pageCount !== undefined && first.pageCount > 1) {
     const pages = new Array(first.pageCount - 1);
     const totalRemaining = first.pageCount - 1;
@@ -158,18 +228,42 @@ async function allPages(io, path, filters, { parallel = false } = {}) {
         const pageNum = index + 2;
         const res = await fetchPage(pageNum);
         if (!res.records.length) io.fail(formatError);
+        if (res.pageCount !== undefined && res.pageCount !== first.pageCount) io.fail(formatError);
+        if (first.rowCount !== undefined && res.rowCount !== undefined && res.rowCount !== first.rowCount) {
+          io.fail(formatError);
+        }
+        const sig = pageSignature(res.records);
+        if (seenPages.has(sig)) io.fail(formatError);
+        seenPages.add(sig);
         pages[index] = res.records;
       }
     };
     const concurrency = Math.min(4, totalRemaining);
     await Promise.all(Array.from({ length: concurrency }, worker));
-    return [...first.records, ...pages.flat()];
+    const combined = [...first.records, ...pages.flat()];
+    if (combined.length > MAX_RECORDS) io.fail(formatError);
+    if (first.rowCount !== undefined && combined.length !== first.rowCount) io.fail(formatError);
+    return combined;
   }
   const records = [...first.records];
   for (let page = 2; ; page++) {
+    if (page > MAX_PAGES) io.fail(formatError);
     const res = await fetchPage(page);
+    if (first.pageCount !== undefined && res.pageCount !== undefined && res.pageCount !== first.pageCount) {
+      io.fail(formatError);
+    }
+    if (first.rowCount !== undefined && res.rowCount !== undefined && res.rowCount !== first.rowCount) {
+      io.fail(formatError);
+    }
+    const sig = pageSignature(res.records);
+    if (res.records.length && seenPages.has(sig)) io.fail(formatError);
+    seenPages.add(sig);
     records.push(...res.records);
-    if (res.pageCount === undefined ? res.records.length < 1000 : page >= res.pageCount) return records;
+    if (records.length > MAX_RECORDS) io.fail(formatError);
+    if (res.pageCount === undefined ? res.records.length < 1000 : page >= res.pageCount) {
+      if (first.rowCount !== undefined && records.length !== first.rowCount) io.fail(formatError);
+      return records;
+    }
     if (!res.records.length) io.fail(formatError);
   }
 }
@@ -192,13 +286,16 @@ async function courses(io) {
   const state = cacheState(io);
   if (state) {
     if (state.courses && Date.now() < state.courses.expiresAt) return [...state.courses.value];
-    if (state.coursesInflight) return [...(await state.coursesInflight)];
+    if (state.coursesInflight && !state.coursesInflight.controller.signal.aborted)
+      return [...(await state.coursesInflight.join(io.signal))];
   }
-  const load = (async () => {
-    await checkLogin(io);
-    const payload = await request(io, '/v1/list/termYear');
+  const runLoad = async (reqIO) => {
+    await checkLogin(reqIO, { originState: state });
+    assertCurrent(reqIO, state);
+    const payload = await request(reqIO, '/v1/list/termYear', state);
+    assertCurrent(reqIO, state);
     const terms = parse(
-      io,
+      reqIO,
       z.array(termSchema),
       Array.isArray(payload) ? payload : (payload.result ?? payload.data),
     );
@@ -209,42 +306,53 @@ async function courses(io) {
     if (state) {
       [records, vodRows] = await Promise.all([
         allPages(
-          io,
+          reqIO,
           'myself/curriculum',
           { acteId: String(term.id), courBeginTime: '', courEndTime: '' },
-          { parallel: true },
+          { parallel: true, originState: state },
         ),
-        allPages(io, 'group_subject_vod_list/t-1', order, { parallel: true }),
+        allPages(reqIO, 'group_subject_vod_list/t-1', order, { parallel: true, originState: state }),
       ]);
     } else {
-      records = await allPages(io, 'myself/curriculum', {
-        acteId: String(term.id),
-        courBeginTime: '',
-        courEndTime: '',
-      });
-      vodRows = await allPages(io, 'group_subject_vod_list/t-1', order);
+      records = await allPages(
+        reqIO,
+        'myself/curriculum',
+        {
+          acteId: String(term.id),
+          courBeginTime: '',
+          courEndTime: '',
+        },
+        { originState: state },
+      );
+      vodRows = await allPages(reqIO, 'group_subject_vod_list/t-1', order, { originState: state });
     }
+    assertCurrent(reqIO, state);
     // The on-demand list also contains previous terms and same-name sections.
     for (const row of vodRows) {
-      if (parse(io, remoteId, row?.acteId) === term.id) records.push(row);
+      if (parse(reqIO, remoteId, row?.acteId) === term.id) records.push(row);
     }
     const byId = new Map();
-    for (const { teclId, subjCode, subjName } of parse(io, z.array(courseSchema), records)) {
+    for (const { teclId, subjCode, subjName } of parse(reqIO, z.array(courseSchema), records)) {
       if (teclId) byId.set(teclId, { id: teclId, code: subjCode ?? '', name: subjName });
     }
     const list = [...byId.values()];
-    if (state && io.classroomCache && state === cacheState(io)) {
+    if (state && isCurrentState(reqIO, state)) {
       state.courses = { value: list, expiresAt: Date.now() + COURSES_TTL_MS };
     }
     return list;
-  })();
+  };
+  const withTaskSignal = (taskSignal) =>
+    typeof io.withSignal === 'function' ? io.withSignal(taskSignal) : { ...io, signal: taskSignal };
   if (state) {
-    state.coursesInflight = load;
-    load.finally(() => {
-      if (state.coursesInflight === load) state.coursesInflight = null;
-    });
+    const task = startSharedTask((taskSignal) => runLoad(withTaskSignal(taskSignal)), state.controller.signal);
+    state.coursesInflight = task;
+    const clear = () => {
+      if (state.coursesInflight === task) state.coursesInflight = null;
+    };
+    task.onSettled(clear);
+    return [...(await task.join(io.signal))];
   }
-  return [...(await load)];
+  return [...(await runLoad(io))];
 }
 
 async function videos(io, courseId) {
@@ -253,34 +361,40 @@ async function videos(io, courseId) {
     const cached = state.videos.get(courseId);
     if (cached && Date.now() < cached.expiresAt) return [...cached.value];
     const inflight = state.videosInflight.get(courseId);
-    if (inflight) return [...(await inflight)];
+    if (inflight && !inflight.controller.signal.aborted) return [...(await inflight.join(io.signal))];
   }
-  const load = (async () => {
+  const runLoad = async (reqIO) => {
     const records = await allPages(
-      io,
+      reqIO,
       'subject_vod_list_new',
       { teclIds: String(courseId), ...order },
-      { parallel: Boolean(state) },
+      { parallel: Boolean(state), originState: state },
     );
-    const list = parse(io, z.array(videoSchema), records).map((row) => ({
+    assertCurrent(reqIO, state);
+    const list = parse(reqIO, z.array(videoSchema), records).map((row) => ({
       id: row.id,
       start: row.courBeginTime,
       end: row.courEndTime,
       room: row.clroName ?? '',
       period: String(row.letiNumber ?? ''),
     }));
-    if (state && io.classroomCache && state === cacheState(io)) {
+    if (state && isCurrentState(reqIO, state)) {
       state.videos.set(courseId, { value: list, expiresAt: Date.now() + VIDEOS_TTL_MS });
     }
     return list;
-  })();
+  };
+  const withTaskSignal = (taskSignal) =>
+    typeof io.withSignal === 'function' ? io.withSignal(taskSignal) : { ...io, signal: taskSignal };
   if (state) {
-    state.videosInflight.set(courseId, load);
-    load.finally(() => {
-      if (state.videosInflight.get(courseId) === load) state.videosInflight.delete(courseId);
-    });
+    const task = startSharedTask((taskSignal) => runLoad(withTaskSignal(taskSignal)), state.controller.signal);
+    state.videosInflight.set(courseId, task);
+    const clear = () => {
+      if (state.videosInflight.get(courseId) === task) state.videosInflight.delete(courseId);
+    };
+    task.onSettled(clear);
+    return [...(await task.join(io.signal))];
   }
-  return [...(await load)];
+  return [...(await runLoad(io))];
 }
 
 function page(items, offset, limit) {
@@ -391,19 +505,19 @@ async function transcript(io, videoId) {
     }
     if (cached) state.transcripts.delete(videoId);
     const inflight = state.transcriptsInflight.get(videoId);
-    if (inflight) return inflight;
+    if (inflight && !inflight.controller.signal.aborted) return inflight.join(io.signal);
   }
-  const load = (async () => {
-    const payload = await request(io, `/v1/course/ai/translate/${videoId}?useOriginal=true`);
+  const runLoad = async (reqIO) => {
+    const payload = await request(reqIO, `/v1/course/ai/translate/${videoId}?useOriginal=true`, state);
+    assertCurrent(reqIO, state);
     const data = payload.result ?? payload.data;
     if (data === null && payload.code === null && payload.ok === true && payload.status === 200) return [];
-    const rows = parse(io, z.array(segment), data?.afterAssemblyList)
+    const rows = parse(reqIO, z.array(segment), data?.afterAssemblyList)
       .filter((row) => row.res.trim())
       .sort((a, b) => a.bg - b.bg);
     if (
       state &&
-      io.classroomCache &&
-      state === cacheState(io) &&
+      isCurrentState(reqIO, state) &&
       rows.length > 0 &&
       Buffer.byteLength(JSON.stringify(rows), 'utf8') <= MAX_TRANSCRIPT_BYTES
     ) {
@@ -414,14 +528,19 @@ async function transcript(io, videoId) {
       }
     }
     return rows;
-  })();
+  };
+  const withTaskSignal = (taskSignal) =>
+    typeof io.withSignal === 'function' ? io.withSignal(taskSignal) : { ...io, signal: taskSignal };
   if (state) {
-    state.transcriptsInflight.set(videoId, load);
-    load.finally(() => {
-      if (state.transcriptsInflight.get(videoId) === load) state.transcriptsInflight.delete(videoId);
-    });
+    const task = startSharedTask((taskSignal) => runLoad(withTaskSignal(taskSignal)), state.controller.signal);
+    state.transcriptsInflight.set(videoId, task);
+    const clear = () => {
+      if (state.transcriptsInflight.get(videoId) === task) state.transcriptsInflight.delete(videoId);
+    };
+    task.onSettled(clear);
+    return task.join(io.signal);
   }
-  return load;
+  return runLoad(io);
 }
 
 function timestamp(ms) {
@@ -452,14 +571,15 @@ export const classroomTranscript = tool(
     if (endSeconds <= startSeconds) io.fail('结束时间必须大于开始时间。');
     const rows = await transcript(io, videoId);
     const text = format(rows.filter((row) => row.ed > startSeconds * 1000 && row.bg < endSeconds * 1000));
+    const chars = Array.from(text);
     return {
       videoId,
       available: rows.length > 0,
       startSeconds,
       endSeconds,
-      text: text.slice(offset, offset + limit),
-      totalCharacters: text.length,
-      nextOffset: offset + limit < text.length ? offset + limit : null,
+      text: chars.slice(offset, offset + limit).join(''),
+      totalCharacters: chars.length,
+      nextOffset: offset + limit < chars.length ? offset + limit : null,
       nextStartSeconds: rows.some((row) => row.ed > endSeconds * 1000) ? endSeconds : null,
     };
   },
@@ -502,8 +622,9 @@ export const downloadTranscripts = tool(
           ? await io.exportFile(directory, filename, file)
           : await io.save(filename, file);
         results.push({ videoId: video.id, status: 'saved', ...saved });
-      } catch {
+      } catch (err) {
         io.signal?.throwIfAborted();
+        if (err?.name === 'AbortError') throw err;
         results.push({
           videoId: video.id,
           status: 'failed',

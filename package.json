@@ -20,6 +20,8 @@
     "accounts.html",
     "locale",
     "README.en.md",
+    "docs/guide.md",
+    "docs/guide.en.md",
     "services",
     "cordis.patch.yml",
     "NOTICE.md",

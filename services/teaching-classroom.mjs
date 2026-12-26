@@ -51,7 +51,7 @@ async function request(io, path) {
   return payload;
 }
 
-async function checkLogin(io) {
+export async function checkLogin(io) {
   const identity = await request(io, '/authority/me');
   if (String(identity.code) !== '0' || !identity.result?.user) io.fail(loginError);
 }

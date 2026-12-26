@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { discourseGrant, startCampus, verifyAccess } from './auth.mjs';
+import { discourseGrant, verifyAccess } from './auth.mjs';
+import { startCampus } from './campus.mjs';
+import { createDevice } from './device.mjs';
+import mailTools, { createMailCache } from './services/mail.mjs';
 import { groups, settings, vault, fail, ServiceError } from './runtime.mjs';
 
 export const accountPath = '/api/sjtu/accounts';
@@ -16,6 +19,20 @@ const secret = z.string().trim().min(1).max(8192).regex(/^\S+$/);
 const flow = z.uuid();
 const input = z.union([
   z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('sync'), service: z.literal('mail') }),
+  z.strictObject({
+    action: z.literal('pair'),
+    service: z.literal('campus'),
+    site: z.enum(['teaching', 'graduate', 'classroom', 'pan']),
+  }),
+  z.strictObject({ action: z.enum(['poll', 'unpair']), service: z.literal('campus'), flow }),
+  z.strictObject({
+    action: z.literal('reply'),
+    service: z.literal('campus'),
+    flow,
+    id: z.uuid(),
+    result: z.record(z.string(), z.unknown()).nullable(),
+  }),
   z.strictObject({ action: z.enum(['verify', 'disconnect']), service }),
   z.strictObject({
     action: z.literal('start'),
@@ -72,14 +89,28 @@ export function accountManager(env = process.env) {
   const desktop = process.platform !== 'linux' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
   const pending = new Map();
   const active = new Map();
-  const config = () => settings(store, env);
+  const device = createDevice();
+  const mailCache = createMailCache();
+  const config = () => {
+    const base = settings(store, env);
+    const status = () => {
+      const value = base.status();
+      if (device.site) {
+        value.configured.campus = true;
+        value.campusSites = [device.site];
+        value.campusDevice = true;
+      }
+      return value;
+    };
+    return { ...base, status };
+  };
   const managed = (key) => groups[key].some((field) => !!env['SJTU_' + field]);
   const status = () => {
     const { configured, campusSites } = config().status();
     const services = Object.fromEntries(
       Object.entries(configured).map(([key, configured]) => [key, { configured, managed: managed(key) }]),
     );
-    return { ok: true, storage, desktop, services, campusSites };
+    return { ok: true, storage, desktop, services, campusSites, deviceSite: device.site ?? null };
   };
   async function release(key) {
     const state = pending.get(key);
@@ -91,14 +122,38 @@ export function accountManager(env = process.env) {
   async function act(data, signal) {
     const { service: key, action } = data;
     if (action === 'status') return status();
-    if (managed(key) && action !== 'verify') fail('此项由服务器环境变量管理，请在部署端更新。');
+    if (managed(key) && !['verify', 'sync'].includes(action))
+      fail('此项由服务器环境变量管理，请在部署端更新。');
     const fields = groups[key];
+    if (action === 'pair') {
+      if (desktop || config().get('CAMPUS_JAR')) fail('已配置本机校园登录，请先断开。');
+      const { id } = device.open(data.site);
+      return { ...status(), flow: id };
+    }
+    if (action === 'poll') return { ok: true, ...(await device.poll(data.flow, signal)) };
+    if (action === 'unpair') {
+      device.close(data.flow);
+      return status();
+    }
+    if (action === 'reply') {
+      device.reply(data.flow, data.id, data.result);
+      return { ok: true };
+    }
     if (action === 'disconnect') {
       active.get(key)?.abort();
+      if (key === 'mail') mailCache.clear();
+      if (key === 'campus') device.disconnect();
       await release(key);
       if (fields.some((k) => store.read()[k]))
         store.update(Object.fromEntries(fields.map((k) => [k, undefined])));
       return { ...status(), message: '已清除此实例的绑定。如需撤销站点授权，请在原站操作。' };
+    }
+    if (action === 'cancel') {
+      if (pending.get(key)?.id === data.flow) {
+        active.get(key)?.abort();
+        await release(key);
+      }
+      return status();
     }
     if (active.has(key)) fail('上一项操作仍在进行，请稍后重试。');
     const ctrl = new AbortController();
@@ -106,6 +161,14 @@ export function accountManager(env = process.env) {
     const stop = AbortSignal.any([signal, ctrl.signal, AbortSignal.timeout(75000)]);
     try {
       stop.throwIfAborted();
+      if (action === 'sync') {
+        const result = await mailTools
+          .find((t) => t.name === 'sjtu_mail_sync')
+          .run({ folder: 'INBOX' }, { signal: stop, fail, mailCache, secret: config().secret });
+        if (!result.ok || !result.folders[0]) fail('收件箱同步未完成，请检查邮箱连接后重试。');
+        const { cached, previews } = result.folders[0].coverage;
+        return { ...status(), message: `收件箱已同步 ${cached} 封邮件的标题，其中 ${previews} 封有预览。` };
+      }
       if (action === 'start') {
         if (key === 'campus' && !desktop)
           fail('此实例没有图形桌面，请在个人电脑运行 dsh 并通过官方登录页授权。');
@@ -126,7 +189,7 @@ export function accountManager(env = process.env) {
           5 * 60 * 1000,
         );
         timer.unref();
-        pending.set(key, { grant, id, timer });
+        pending.set(key, { grant, id, timer, site: data.site });
         return { ...status(), flow: id, ...(grant.url && { url: grant.url.href }) };
       }
       let values;
@@ -136,25 +199,33 @@ export function accountManager(env = process.env) {
         values = Object.fromEntries(fields.map((k) => [k, conf.secret(k)]));
       } else if (data.flow) {
         const state = pending.get(key);
-        if (action === 'cancel') {
-          if (state?.id === data.flow) await release(key);
-          return status();
-        }
         if (!state || state.id !== data.flow) fail('此授权已失效，请重新发起。');
-        values = await state.grant.finish(data.payload);
+        if (key === 'campus') {
+          try {
+            values = await state.grant.check(stop);
+          } catch (e) {
+            if (pending.get(key) === state) await release(key);
+            throw e;
+          }
+          if (state !== pending.get(key)) fail('此登录已结束。');
+          if (!values) return { ...status(), waiting: true, flow: state.id };
+        } else values = await state.grant.finish(data.payload);
         await release(key);
       } else if (key === 'mail') values = { MAIL_USER: data.user, MAIL_PASSWORD: data.password };
       else values = { [fields[0]]: data.token };
       if (key !== 'campus') await verifyAccess(key, values, stop);
       stop.throwIfAborted();
-      if (action === 'connect') store.update(values);
+      if (action === 'connect') {
+        store.update(values);
+        if (key === 'mail') mailCache.clear();
+      }
       return {
         ...status(),
         message:
           action === 'verify'
             ? '在线验证通过。'
             : key === 'campus'
-              ? '已保存该站点的登录会话。'
+              ? '已通过学校接口验证，登录窗口已关闭。'
               : '验证通过，账号已连接。',
       };
     } finally {
@@ -186,9 +257,10 @@ export function accountManager(env = process.env) {
       new URL(request.url).search
     )
       return error('请从交大账号管理页面操作。', 403);
-    if (Number(request.headers.get('content-length')) > 16384) return error('请求超出大小限制。', 413);
+    const limit = request.headers.get('x-sjtu-device') === '1' ? 2 * 1024 * 1024 : 16384;
+    if (Number(request.headers.get('content-length')) > limit) return error('请求超出大小限制。', 413);
     const raw = await request.text();
-    if (raw.length > 16384) return error('请求超出大小限制。', 413);
+    if (raw.length > limit) return error('请求超出大小限制。', 413);
     let parsed;
     try {
       parsed = input.safeParse(JSON.parse(raw));
@@ -208,7 +280,9 @@ export function accountManager(env = process.env) {
   async function dispose() {
     for (const ctrl of active.values()) ctrl.abort();
     await Promise.all([...pending.keys()].map(release));
+    device.disconnect();
+    mailCache.clear();
     if (storage === 'memory') store.clear();
   }
-  return { config, handle, dispose };
+  return { config, handle, dispose, device, mailCache };
 }

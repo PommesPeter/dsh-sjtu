@@ -13,7 +13,7 @@ import {
   teachingSemester,
 } from './teaching-site.mjs';
 
-function scheduleRequest(semester, week) {
+export function scheduleRequest(semester, week) {
   const term = semesterParams(semester);
   const api = `${CAMPUS_ORIGIN}/kbcx/`;
   if (week !== undefined) {

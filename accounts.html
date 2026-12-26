@@ -72,6 +72,7 @@
     .step {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
     .step p {max-width:100%}
     .step a {font-size:12px;color:var(--focus);line-height:18px}
+    .command {font:13px/1.6 ui-monospace,monospace; padding:10px 12px;border-radius:10px;background:var(--input);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;margin:0} 
     .step .icon {width:14px;height:14px}
     .step h3 {flex:0 0 100%}
     .field {display:grid;gap:6px;min-width:0}
@@ -258,7 +259,7 @@
         const tab = node('button', '', 'service');
         tab.type = 'button';
         tab.dataset.service = key;
-        const action = open ? '收起' : managed ? '查看' : configured ? '管理' : key === 'campus' && !state.desktop ? '了解详情' : '连接';
+        const action = open ? '收起' : managed ? '查看' : configured ? '管理' : '连接';
         tab.setAttribute('aria-label', `${item.name}，${status}，${action}`);
         tab.setAttribute('aria-expanded', String(open));
         if (open) tab.setAttribute('aria-controls', 'editor');
@@ -294,8 +295,9 @@
         }
       } else if (selected === 'mail') {
         field('user', '交大邮箱地址', '完整的 @sjtu.edu.cn 地址', 'email');
-        field('password', '邮箱 IMAP 密码', '输入邮箱 IMAP 密码');
-        detail.append(node('p', '当前 dsh 服务器会收到邮箱地址和密码，并通过 IMAP 连接交大邮箱进行验证。', 'hint'));
+        field('password', '密码', '交大邮箱密码（Dela 预设为 jAccount 密码）');
+        detail.append(node('p','交大邮箱服务器已预设。当前 dsh 服务器将接收邮箱地址和密码，通过 IMAP 加密验证。此处单独登录邮箱，与校园网页登录分开。','hint'));
+        const explain=node('details');explain.append(node('summary','收发方式和缓存范围'),node('p','mail.sjtu.edu.cn · 收信 IMAP 993 · 发信 SMTP 465（均使用 TLS）。主动同步时每夹最多 300 封，最近 30 封尝试提取预览。索引保存在内存，正文和附件按需获取。'));detail.append(explain);
       } else if (selected === 'shuiyuan') {
         if (grant) {
           step(grant.write ? '授权读取和写入' : '授权只读访问', '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。', link('前往水源授权', grant.url));
@@ -311,8 +313,8 @@
             node('p', '默认只读。生成链接后，前往水源确认授权，再将授权密文粘贴回本页。', 'hint'));
         }
       } else if (grant) {
-        step('在独立浏览器中登录' + sites[grant.site], '请在 5 分钟内，在运行 dsh 的电脑上完成学校登录和二次验证。');
-        step('保留登录后的页面', grant.site === 'classroom' ? '进入 Canvas 课程的「课堂视频」，看到回放列表后回到这里确认保存。' : '看到自己的目标站点页面后，回到这里确认保存本次校园会话。');
+        step('等待学校验证 · '+sites[grant.site],'请在独立窗口完成学校登录与二次验证。保留登录后的页面，验证成功后窗口将自动关闭。最长等待 5 分钟。');
+        actions(button('cancel','取消登录'));return;
       } else {
         const label = node('label', '登录站点');
         label.htmlFor = 'site';
@@ -321,10 +323,10 @@
         for (const [key, name] of Object.entries(sites)) select.add(new Option(name, key));
         const row = node('div', '', 'field');
         row.append(label, select);
-        detail.append(row, node('p', '将在运行 dsh 的电脑上打开独立浏览器。请在学校登录页完成验证，再返回这里保存会话。各站点共用同一账号，切换账号前请先断开连接。', 'hint'));
+        detail.append(row, node('p', '将在运行 dsh 的电脑上打开独立浏览器。请本人在学校官网完成登录，验证成功后自动连接。各站点共用校园会话，切换账号前请先断开。', 'hint')); 
       }
       const start = !grant && (selected === 'shuiyuan' || selected === 'campus');
-      const label = start ? (selected === 'campus' ? '打开登录窗口' : '生成授权链接') : selected === 'campus' ? '已完成登录，保存会话' : '验证并连接';
+      const label = start ? (selected === 'campus' ? '前往学校登录' : '生成授权链接') : '验证并连接';
       const buttons = [button('cancel', grant ? '取消授权' : '取消'),button(start ? 'start' : 'connect', label, 'primary')];
       actions(...buttons);
     }
@@ -339,14 +341,21 @@
       const campus = selected === 'campus';
       if (mode === 'disconnect') {
         detail.append(node('h3', `确认断开${name}的连接？`), node('p', campus
-          ? '这将移除所有校园站点共用的登录会话。已缓存的数据和已下载的文件会保留。'
+          ? state.deviceSite ? '本机助手将断开，需要重新登录才能继续查询。' : '这将移除所有校园站点共用的登录会话。已缓存的数据和已下载的文件会保留。'
           : '这将移除 dsh 保存的凭据。已缓存的数据和已下载的文件会保留。'));
         actions(button('cancel', '取消'), button('disconnect', '确认断开', 'primary'));
         return;
       }
       if (campus && configured) {
         const names = state.campusSites.filter(key => Object.hasOwn(sites, key)).map(key => sites[key]);
-        if (names.length) detail.append(node('p', '已登录站点：' + names.join('、')));
+        if (names.length) detail.append(node('p', (state.deviceSite?'本机已连接：':'校园会话：') + names.join('、')));
+      }
+      if(selected==='mail' && configured && mode==='view'){
+        detail.append(node('p','收件箱按需同步，每次最多更新最近 300 个 UID 的标题和可用预览。缓存只保留在当前进程中。','hint'));
+        const controls=[button('verify','验证连接'),button('sync','同步收件箱','primary')];
+        if(!managed)controls.unshift(button('remove','断开连接','danger'),button('edit','更换授权'));
+        else detail.append(node('p','此账号由服务器环境变量管理。'));
+        actions(...controls);return;
       }
       if (managed) {
         detail.append(node('p', '此服务由运行 dsh 的环境变量托管。如需更换或移除凭据，请在该环境中修改配置。', 'hint'));
@@ -354,8 +363,20 @@
         return;
       }
       if (campus && !state.desktop) {
-        detail.append(node('h3', '需要图形桌面'), node('p', '当前沙箱无法打开独立浏览器。请在个人电脑上安装插件并启动 dsh，在那台电脑的账号管理面板中完成校园统一登录。', 'hint'));
-        if (configured) actions(button('remove', '断开连接', 'danger'));
+        if(configured){
+          detail.append(node('p','请保留本机助手和账号管理标签页，回到 dsh 发起查询，在本机确认每次请求。','hint'));
+          actions(button('remove','断开连接','danger'));return;
+        }
+        if(frame){
+          detail.append(node('p','此 dsh 在远端运行。打开独立账号页后，可通过本机助手在学校官网登录。密码和校园 Cookie 留在你的电脑上。','hint'),link('在新标签页登录',location.pathname+'#campus'));return;
+        }
+        detail.append(node('p','请在自己的电脑上启动登录助手，再选择站点。学校登录窗口会在本机打开，不需要向沙箱提交校园密码或 Cookie。'));
+        if(device){actions(button('stop-device','取消本机连接'));return;}
+        const setup=node('details');setup.append(node('summary','首次使用 · 在电脑上启动助手'),node('p','需要 Node.js 24 和 Chrome 或 Edge。解压 1.3.0 源码包，双击「校园登录助手」（Windows 用 .cmd，macOS 用 .command），或在解压目录运行以下命令。保留终端即可，无需安装 dsh。'),node('pre','npm ci\nnode cli.mjs companion','command'));detail.append(setup);
+        const label=node('label','登录站点');label.htmlFor='site';const select=node('select');select.id='site';
+        for(const [id,name] of Object.entries(sites))select.add(new Option(name,id));
+        const row=node('div','','field');row.append(label,select);detail.append(row,node('p','本机助手只处理所选站点的只读查询。每次查询由你在助手窗口批准，结果会发送至本 dsh 实例。','hint'));
+        actions(button('device','打开本机助手','primary'));
         return;
       }
       if (configured && mode === 'view') {
@@ -380,7 +401,9 @@
     function clearInputs() {
       for (const field of detail.querySelectorAll('input:not([type=checkbox])')) field.value = '';
     }
+    let loginTimer;
     function reset() {
+      clearTimeout(loginTimer);
       grant = undefined;
       mode = 'view';
     }
@@ -407,10 +430,12 @@
             if (url.origin !== 'https://shuiyuan.sjtu.edu.cn' || url.username || url.password || url.pathname !== '/user-api-key/new') throw new Error();
           }
           grant = { flow: result.flow, url: result.url, site: body.site, write: body.write };
+          if(selected==='campus')loginTimer=setTimeout(()=>checkWindow(grant),1400);
         } else {
           reset();
         }
         if (next !== undefined) selected = next;
+        if(body.action==='disconnect' && body.service==='campus' && device)detach(device,'');
         state = result;
         render();
         const messages = { connect: '已连接。', verify: '连接验证通过。', disconnect: '已断开连接。', cancel: '已取消授权。' };
@@ -437,6 +462,16 @@
         $('refresh').disabled = !!grant;
         busy = false;
       }
+    }
+    async function checkWindow(current){
+      if(!current || current!==grant || busy)return;
+      try{
+        const response=await post({action:'connect',service:'campus',flow:current.flow});const data=await response.json();
+        if(current!==grant || busy)return;
+        if(!data.ok)throw Error(data.message||'登录中断，请重试。');
+        if(data.waiting){loginTimer=setTimeout(()=>checkWindow(current),1800);return;}
+        reset();state=data;render();$('notice').textContent=data.message;
+      }catch(e){if(current===grant){reset();render();$('error').textContent=e.message;}}
     }
     function focusService(key) {
       const tab=document.querySelector(`[data-service="${key}"]`);
@@ -467,6 +502,8 @@
       const action = event.target.closest('button')?.dataset.action;
       if (!action || busy) return;
       clearMessages();
+      if(action==='device')return launchLocal($('site').value);
+      if(action==='stop-device' && device)return detach(device,'已取消。');
       if (action === 'cancel' && !grant && mode==='view') return selectService(selected);
       if (action === 'edit' || action === 'remove' || (action === 'cancel' && !grant)) {
         mode = action === 'edit' ? 'edit' : action === 'remove' ? 'disconnect' : 'view';
@@ -505,6 +542,54 @@
       if (grant && !busy) post({ action: 'cancel', service: selected, flow: grant.flow }, true).catch(() => {});
     });
     window.addEventListener('pageshow', event => { if (event.persisted) request({ action: 'status' }); });
+    const localOrigin='http://127.0.0.1:47831';
+    let device;
+    async function relay(action,fields,keepalive=false){
+      const result=await fetch(location.pathname,{method:'POST',credentials:'same-origin',redirect:'error',keepalive,cache:'no-store',headers:{'Content-Type':'application/json','X-SJTU-Panel':'1','X-SJTU-Device':'1'},body:JSON.stringify({action,service:'campus',...fields})});
+      const data=await result.json();if(!data.ok)throw Error(data.message);return data;
+    }
+    function detach(d,reason){
+      if(device!==d)return;
+      device=null;clearInterval(d.watch);clearTimeout(d.wait);
+      d.win.postMessage({type:'sjtu-end'},localOrigin);
+      if(d.flow)relay('unpair',{flow:d.flow},true).catch(()=>{});
+      if(d.flow){state.services.campus.configured=false;state.campusSites=[];state.deviceSite=null;}
+      if(selected==='campus'&&!grant&&!busy){render();clearMessages();$('notice').textContent=reason;}
+    }
+    async function listen(d){
+      while(device===d){
+        const {job}=await relay('poll',{flow:d.flow});
+        if(device!==d)return;
+        if(job){d.win.postMessage({type:'sjtu-query',job},localOrigin);if(selected==='campus')$('notice').textContent='有一项查询待确认，请查看本机助手窗口。'}
+      }
+    }
+    function launchLocal(site){
+      if(device)detach(device,'');
+      const win=window.open(localOrigin+'/','_blank','popup,width=620,height=640');
+      if(!win){$('error').textContent='请允许本页面打开登录助手弹窗。';return;}
+      const d=device={site,win};render();
+      $('notice').textContent='正在连接本机助手…';
+      d.wait=setTimeout(()=>detach(d,'未连接到本机助手。请先在本机启动助手，再重试。'),9000);
+      d.watch=setInterval(()=>{if(win.closed)detach(d,'本机助手已关闭。')},1500);
+    }
+    addEventListener('message',async event=>{
+      const d=device;if(!d||event.origin!==localOrigin||event.source!==d.win)return;
+      try{
+        const m=event.data;
+        if(m?.type==='sjtu-listening'){
+          clearTimeout(d.wait);d.win.postMessage({type:'sjtu-invite',site:d.site},localOrigin);$('notice').textContent='请在本机助手中确认来源并完成学校登录。';
+        } else if(m?.type==='sjtu-ready'&&m.site===d.site&&!d.flow){
+          const data=await relay('pair',{site:d.site});
+          if(d!==device){await relay('unpair',{flow:data.flow});return;}
+          d.flow=data.flow;state=data;if(selected==='campus'&&!grant&&!busy){render();$('notice').textContent='已通过学校接口验证。'}
+          await listen(d);
+        }else if(m?.type==='sjtu-result'&&d.flow){
+          await relay('reply',{flow:d.flow,id:m.id,result:m.result});if(selected==='campus')$('notice').textContent=m.result?'已返回查询结果。':'查询未获批准或执行失败。';
+        }else if(m?.type==='sjtu-end')detach(d,'本机助手已断开。');
+      }catch{detach(d,'本机连接已结束。')}
+    });
+    addEventListener('pagehide',()=>{if(device)detach(device,'')});
+    if(location.hash==='#campus')selected='campus';
     request({ action: 'status' });
   </script>
 </body>

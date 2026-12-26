@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>交大登录助手 · 本机</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.65 system-ui,sans-serif}body{max-width:510px;margin:6vh auto;padding:0 24px}h1{font-size:20px;font-weight:550}p{opacity:.8}pre{padding:15px;border:1px solid #8885;border-radius:15px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}button{background:Canvas;color:CanvasText;border:1px solid #8886;border-radius:10px;font:inherit;padding:7px 15px;cursor:pointer;margin:0 8px 8px 0}button.primary{background:CanvasText;color:Canvas}button:disabled{opacity:.4;cursor:default}strong{overflow-wrap:anywhere}#status{margin:20px 0}small{opacity:.7}button[hidden],pre[hidden]{display:none}</style></head>
+<body><small>上海交通大学 · 本机连接</small><h1 id="title">校园统一登录</h1><div>请求来源：<strong id="origin">等待账号面板…</strong></div><p>请核对上方是你自己的 dsh 地址。登录只在学校官网完成，密码和校园 Cookie 不会发送给 dsh。每次查询都需要你在此窗口确认，允许后查询结果将进入远端会话。</p>
+<div role="status" id="status">从 dsh 账号面板打开此窗口。</div><pre hidden id="query"></pre><button id="allow" class="primary" hidden>打开学校登录页</button><button id="deny" hidden>拒绝</button><button id="close">取消</button>
+<script>
+const secret=document.currentScript.nonce;
+const $=id=>document.getElementById(id);
+const sites={teaching:'教学信息服务网',graduate:'研究生系统',classroom:'课堂视频',pan:'交大云盘'};
+const names={grades:'成绩',grade_details:'成绩明细',gpa:'绩点及排名',study_progress:'修业情况',training_plan:'培养计划',program_plans:'培养方案',course_equivalences:'课程替代',offerings:'开课',syllabi:'大纲列表',syllabus:'大纲',teaching_progress:'教学进度',online_schedule:'本科课表',graduate_schedule:'研究生课表',exam_schedule:'考试安排',classroom_courses:'课堂课程',classroom_videos:'录像列表',classroom_streams:'回放画面',classroom_transcript:'课堂文稿',pan_list:'云盘文件名'};
+let remote, site, job, ready=false, busy=false, ended=false, timer;
+function tell(type,values={}){if(remote&&opener&&!opener.closed)opener.postMessage({type,...values},remote)}
+async function call(body){const r=await fetch('/',{method:'POST',headers:{'X-SJTU-Local':secret,'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:body.action==='close'});const d=await r.json();if(!d.ok)throw Error(d.message||'本机连接已结束。');return d}
+function finish(text){if(ended)return;ended=true;clearInterval(timer);$('allow').hidden=$('deny').hidden=$('query').hidden=true;$('status').textContent=text;$('close').textContent='关闭';tell('sjtu-end');call({action:'close'}).catch(()=>{})}
+function idle(){document.title='交大登录助手 · 本机';job=null;$('query').hidden=$('allow').hidden=$('deny').hidden=true;$('status').textContent='已验证。请保留本窗口和账号页，回到 dsh 会话提出查询。';$('close').textContent='断开连接'}
+function reply(result){tell('sjtu-result',{id:job.id,result});idle()}
+$('close').onclick=()=>{finish('已断开。');window.close()};$('deny').onclick=()=>reply(null);
+$('allow').onclick=async()=>{
+ if(busy||ended)return;busy=true;$('allow').disabled=$('deny').disabled=true;
+ try{
+  if(!ready){$('status').textContent='请在独立的学校官方窗口中登录。完成后会自动验证，最长等待 5 分钟。';await call({action:'start',site});if(ended)return;ready=true;tell('sjtu-ready',{site});idle()}
+  else if(job){$('status').textContent='正在查询…';const data=await call({action:'query',name:job.name,args:job.args});if(!ended)reply(data.result)}
+ }catch(e){if(ready&&job){reply(null);$('status').textContent=e.message}else finish(e.message)}finally{busy=false;$('allow').disabled=$('deny').disabled=false}
+};
+addEventListener('message',e=>{
+ if(ended||!opener||e.source!==opener||!e.data||(!e.origin.startsWith('https://')&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(e.origin)))return;
+ if(!remote&&e.data.type==='sjtu-invite'&&Object.hasOwn(sites,e.data.site)){
+  remote=e.origin;site=e.data.site;$('origin').textContent=remote;$('title').textContent=sites[site];$('allow').hidden=false;$('status').textContent='确认后将在本机打开学校的登录窗口。';return;
+ }
+ if(e.origin!==remote)return;
+ if(e.data.type==='sjtu-end')return finish('已断开。');
+ if(e.data.type!=='sjtu-query'||job||!ready||busy)return;
+ job=e.data.job;const op=job.name.slice(5);if(!Object.hasOwn(names,op))return reply(null);
+ $('status').textContent='允许向上方 dsh 返回本次查询结果？';$('query').textContent=names[op]+' · '+job.name+'\n'+JSON.stringify(job.args,null,2);$('query').hidden=$('allow').hidden=$('deny').hidden=false;$('allow').textContent='仅允许这一次';document.title='待确认 · '+names[op];
+});
+timer=setInterval(()=>{if(!opener||opener.closed)return finish('账号页已关闭。');if(ready)call({action:'ping'}).catch(()=>finish('本机连接已结束。'))},20000);
+addEventListener('pagehide',()=>finish('已断开。'));if(opener)opener.postMessage({type:'sjtu-listening'},'*');
+</script></body></html>

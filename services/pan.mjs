@@ -65,6 +65,10 @@ async function connect(io) {
   return { target, json };
 }
 
+export async function verifyPan(io) {
+  await connect(io);
+}
+
 const requiredPath = {
   type: 'string',
   required: true,

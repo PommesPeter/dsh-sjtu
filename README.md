@@ -1,6 +1,6 @@
 # dsh-sjtu · 上海交大校园服务
 
-将 [Dela](https://github.com/Chang-Yo/Dela) 的校园接口接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。一个原生 `dsh.bundle`，默认提供 85 个 `sjtu_*` 工具，以及免模型的 `/sjtu` 命令；可切换为 62 个 Dela 原生操作和一个诊断工具的桥接模式。默认模式无需安装 Dela、Electron、MCP 服务或单独运行后台进程。插件使用独立授权，按需配置各站点即可。
+将 [Dela](https://github.com/Chang-Yo/Dela) 的校园接口接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。一个原生 `dsh.bundle`，默认提供 86 个 `sjtu_*` 工具，以及免模型的 `/sjtu` 命令；可切换为 62 个 Dela 原生操作和一个诊断工具的桥接模式。默认模式无需安装 Dela、Electron、MCP 服务或单独运行后台进程。插件使用独立授权，按需配置各站点即可。
 
 ## 安装与第一次使用
 
@@ -8,7 +8,7 @@
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-dsh plugin --profile web add ./dsh-sjtu-1.2.1.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.3.0.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -20,7 +20,7 @@ dsh web
 在 **设置 → 交大账号** 打开面板，也可以在当前 Web 会话中单独发送 `/sjtu login`，或点击 `/sjtu status` 结果上方的「交大账号」。这些入口无需模型 API Key。在服务列表点「连接」展开授权表单。点「管理」可以重新验证、更换授权或断开连接，点「收起」关闭当前行。面板会跟随 dsh 的字体和明暗主题。凭据仅通过 dsh 所有者可用的同源请求提交到运行插件的服务器，表单内容不写入对话或模型工具参数。请仅在自己控制的实例上使用，本机以外须使用 HTTPS。在同一个 dsh 实例内，所有工作区共用相同绑定。
 
 - Canvas、jCourse、邮箱（IMAP）和水源授权均先在线验证再保存；校验失败保留原绑定。水源默认只读，发起后 5 分钟内在面板粘贴官方授权页的密文。断开仅清除当前绑定；撤销令牌请前往相应网站。环境变量托管的服务只能在部署端更换。
-- `campus` 通过运行 dsh 的电脑上独立打开的 Chrome / Edge 完成官方 jAccount 登录，面板不接收校园密码或 Cookie。无图形桌面的沙箱会标明此限制。需要教务网等服务时请在个人电脑启动 dsh。
+- 校园统一登录在独立 Chrome / Edge 窗口进行，用户直接在学校页面完成 jAccount 与二次验证。插件检查目标站点的受保护接口，成功后自动关闭并连接。关闭窗口或点「取消登录」会放弃本次登录。无桌面的远程 dsh 使用下文的本机助手。
 - 默认使用系统钥匙串。无 Secret Service 的服务器可以设置 `SJTU_WEB_STORE=memory` 后启动 `dsh web`：面板绑定只在插件进程中生效，重启、卸载或重新加载插件即失效。CLI 是单独进程，不共享这些临时绑定；在这种环境中请通过面板登录，并用 `/sjtu status` 查看状态。邮件发送仍须使用有发信凭据的本地 CLI。注销或重启不会清理已下载的数据与会话历史。
 - Dela 桥接模式通过 Dela 桌面客户端管理账号。
 
@@ -29,6 +29,25 @@ dsh web
 ```sh
 dsh plugin --profile web exec dsh-sjtu login
 ```
+
+## 无桌面沙箱：在自己电脑上完成学校登录
+
+在自己的电脑上安装 Node.js 24.23 和 Chrome 或 Edge，解压本版源码包并进入 `dsh-sjtu` 目录。Windows 可双击 `校园登录助手.cmd`，macOS 可双击 `校园登录助手.command`。首次运行自动安装依赖。也可直接在该电脑的终端运行：
+
+```sh
+npm ci
+node cli.mjs companion
+```
+
+也可以在已有本地插件的电脑上使用 `dsh plugin --profile web exec dsh-sjtu companion`。助手只监听本机 `127.0.0.1:47831`。在同一台电脑上使用浏览器访问远程 dsh 的 `/sjtu login` → 校园统一登录 → 在新标签页登录。选择站点，点击「打开本机助手」，核对来源地址，再点「打开学校登录页」。如浏览器询问是否允许打开弹窗或连接本地网络，仅对自己的实例授权。用 Edge 时请先设置 `SJTU_BROWSER=msedge`。
+
+登录完成后，保留账号标签页和助手窗口，回到原 dsh 会话提问。助手只执行所选站点的只读查询，每次都在本机显示工具与参数，点击允许后才将结果传给远端。校园账号密码、验证码、登录 Cookie 均不经过云端面板。助手不接收任意 URL、路径或命令。支持教务网成绩、开课、课表等查询，研究生实时课表，课堂课程、录像列表、画面与文稿，以及云盘目录。一次连接一个站点；导出、下载、课表落盘和云盘写入请使用桌面模式。断开连接、关闭助手或停止本机命令后会清除本机临时会话。浏览器休眠导致连接超时时请重连。
+
+## 邮箱如何获取数据
+
+对照 Dela 3.5.2 的 `src/sjtu/mail/view/presets.ts`、`main/store.ts`、`main/sync.ts`、`main/send.ts`，交大预设使用完整邮箱地址和密码（上游提示为 jAccount 密码），服务地址为 `mail.sjtu.edu.cn`，收信走 IMAP/TLS 993，发信走 SMTP/TLS 465。校园网页登录与邮箱认证分开。请只在可信任的 dsh 主机上连接邮箱，它会接收并验证邮箱凭据。
+
+连接后可在面板点「同步收件箱」，或让模型调用 `sjtu_mail_sync`。默认 INBOX，可传 `folder` 或 `allFolders: true`（跳过草稿和回收站）。每夹按最近 300 个 UID 同步标题等元数据；最近 30 封尝试提取短预览。插件只在内存缓存摘要，断开、换账号和进程重启时清除。`sjtu_mail_search` 优先检索已同步的标题与预览，无缓存时走实时查询。需要完整历史、全文或最新结果时传 `online: true`；按 `freshness` 和 `coverage` 判断查询范围。正文与附件按需读取，不主动标为已读。
 
 ## 直接在 Web 会话中试用
 
@@ -75,14 +94,14 @@ SJTU_DELA_MODE=bridge dsh web
 | `login campus teaching` | 本科课表、考试、成绩分项、官方绩点、修业进度、专业培养方案和附件、课程替代、开课、教学大纲和进度 | 教学信息服务网 |
 | `login campus graduate` | 研究生课表、教学周和节次 | 研究生系统 |
 | `login canvas` | 课程、公告、作业截止与提交状态、资料检索、页面与讨论、文件下载 | [Canvas 设置](https://oc.sjtu.edu.cn/profile/settings) 创建访问令牌 |
-| `login campus classroom` | 当前学期回放、视角、单画面 MP4 下载、按时间读文稿和批量导出 TXT | 从打开的 Canvas 课程进入“课堂视频”，等回放列表出现 |
+| `login campus classroom` | 当前学期回放、视角、单画面 MP4 下载、按时间读文稿和批量导出 TXT | 在学校交大视频页面完成登录，等待身份验证自动完成 |
 | `login jcourse` | 课程、教师、筛选、评价趋势、个人记录、积分、关注、评价、投票 | [选课社区 API Key](https://course.sjtu.plus/api-key) |
 | `login shuiyuan` | 水源分类、搜索、主题、楼层与长帖 | 浏览器打开终端生成的 Discourse 授权链接，将加密结果粘回终端 |
 | `login shuiyuan --write` | 上述能力和回复、私信、点赞 | 重新授权 read,write；取消点赞在网页进行 |
-| `login mail` | 交大邮箱文件夹、搜索、只读正文、附件下载、草稿、审阅发送 | 完整 `@sjtu.edu.cn` 邮箱地址和邮箱密码，首次访问时验证 |
+| `login mail` | 交大邮箱同步、搜索、正文和附件、草稿、审阅发送 | 完整 `@sjtu.edu.cn` 邮箱地址和密码，连接时验证 |
 | `login campus pan` | 个人云盘目录、下载、新建目录、分块上传 | 交大云盘；Dela 项目的目录是 `Dela/projects` |
 
-`campus` 会打开独立的可见 Chrome 窗口，支持 `SJTU_BROWSER=msedge`。需有图形桌面，直接在学校登录页完成 jAccount 和二次验证。保留目标页面，切回终端确认保存；四个入口共用此插件的校园 Cookie，使用哪个站点就先进入哪个站点。切换账号前请先 `logout`。`status` 只检查本地配置，授权过期时重新登录对应服务。
+`campus` 会打开独立的可见 Chrome 窗口，支持 `SJTU_BROWSER=msedge`。需有图形桌面，直接在学校登录页完成 jAccount 和二次验证。验证通过后自动关闭窗口；四个入口共用此插件的校园 Cookie，使用哪个站点就先进入哪个站点。切换账号前请先 `logout`。`status` 只检查本地配置，授权过期时重新登录对应服务。
 
 ## 在对话里使用
 

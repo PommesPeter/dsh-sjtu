@@ -167,7 +167,7 @@ test('prefers plain text and paginates across Unicode code points without splitt
 test('drafting is local, cannot inject terminal controls or reference arbitrary paths, and never exposes send', async (t) => {
   const io = await setup(t);
   io.secret = () => assert.fail('offline draft should not need credentials');
-  assert.deepEqual(Object.keys(calls).sort(), ['attachment', 'draft', 'folders', 'read', 'search']);
+  assert.deepEqual(Object.keys(calls).sort(), ['attachment', 'draft', 'folders', 'read', 'search', 'sync']);
   const { sent, draftId } = await calls.draft(draft, io);
   assert.equal(sent, false);
   const info = await stat(join(io.home, 'drafts', `${draftId}.json`));

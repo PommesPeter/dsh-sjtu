@@ -1,103 +1,19 @@
 import { constants, generateKeyPairSync, privateDecrypt, randomBytes } from 'node:crypto';
-import { CookieJar } from 'tough-cookie';
-import { confirm, input, password, select } from '@inquirer/prompts';
-import { browserJar, fail } from './runtime.mjs';
-import { panLogin } from './services/pan.mjs';
-
-const sites = {
-  teaching: [
-    '教学信息网（成绩、开课、培养方案、本科课表）',
-    'https://i.sjtu.edu.cn/jaccountlogin',
-    'i.sjtu.edu.cn',
-  ],
-  graduate: [
-    '研究生课表',
-    'https://yjs.sjtu.edu.cn/gsapp/sys/wdkbapp/*default/index.do?THEME=purple&EMAP_LANG=zh#/xskcb',
-    'yjs.sjtu.edu.cn',
-  ],
-  classroom: [
-    '课堂视频（在 Canvas 课程中点击「课堂视频」，进入回放列表）',
-    'https://oc.sjtu.edu.cn/',
-    'v.sjtu.edu.cn',
-  ],
-  pan: ['交大云盘', panLogin, 'pan.sjtu.edu.cn'],
-};
+import { input, password, select } from '@inquirer/prompts';
+import { fail } from './runtime.mjs';
+import { campusSites, startCampus } from './campus.mjs';
 
 async function campus(target, saved) {
   target ??= await select({
     message: '选择要登录的校园服务',
-    choices: Object.entries(sites).map(([value, [name]]) => ({ value, name })),
+    choices: Object.entries(campusSites).map(([value, site]) => ({ value, name: site.name })),
   });
   const session = await startCampus(target, saved);
-  const [name, , host] = sites[target];
   try {
-    console.log(`请在独立浏览器中登录${name}。切换账号请先 logout，勿混用两个账号。`);
-    if (
-      !(await confirm({
-        message: `已在 ${host} 看到自己的页面，同意将本窗口的交大站点会话保存在本机？`,
-        default: false,
-      }))
-    )
-      fail('已取消。');
-    return await session.finish();
+    console.log('请在独立窗口中完成学校认证。验证成功后自动关闭，关闭窗口可取消。');
+    return await session.wait(AbortSignal.timeout(300000));
   } finally {
     await session.close();
-  }
-}
-
-export async function startCampus(target, saved) {
-  if (!Object.hasOwn(sites, target)) fail('请选择 teaching、graduate、classroom 或 pan。');
-  const [, url, host] = sites[target];
-  const { chromium } = await import('playwright-core');
-  const browser = await chromium
-    .launch({ headless: false, channel: process.env.SJTU_BROWSER || 'chrome' })
-    .catch(() =>
-      fail('无法打开本机 Chrome。请安装 Chrome，或设置 SJTU_BROWSER=msedge 使用 Edge。需要图形桌面。'),
-    );
-  try {
-    const context = await browser.newContext();
-    if (saved) {
-      const jar = CookieJar.deserializeSync(saved);
-      const cookies = (await jar.store.getAllCookies()).filter((c) => c.expiryTime() > Date.now());
-      await context.addCookies(
-        cookies.map((c) => ({
-          name: c.key,
-          value: c.value,
-          domain: (c.hostOnly ? '' : '.') + c.domain,
-          path: c.path,
-          secure: c.secure,
-          httpOnly: c.httpOnly,
-          ...(Number.isFinite(c.expiryTime()) ? { expires: Math.floor(c.expiryTime() / 1000) } : {}),
-        })),
-      );
-    }
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'commit', timeout: 60000 });
-    return {
-      close: () => browser.close(),
-      async finish() {
-        if (
-          !context.pages().some((p) => {
-            const u = new URL(p.url());
-            return (
-              u.origin === `https://${host}` || p.frames().some((f) => f.url().startsWith(`https://${host}/`))
-            );
-          })
-        )
-          fail('尚未进入目标站点，请重新登录并保留目标页面。');
-        const jar = browserJar(await context.cookies());
-        if (
-          !(await jar.store.getAllCookies()).some(
-            (c) => c.domain === host || (!c.hostOnly && host.endsWith(`.${c.domain}`)),
-          )
-        )
-          fail('未检测到目标站点会话。');
-        return { CAMPUS_JAR: jar.serializeSync() };
-      },
-    };
-  } catch (error) {
-    await browser.close();
-    throw error;
   }
 }
 
@@ -212,14 +128,14 @@ export async function login(service, option, store) {
       if (!/^[^\s@]+@sjtu\.edu\.cn$/i.test(user)) fail('请输入完整的 @sjtu.edu.cn 地址。');
       fields = {
         MAIL_USER: user,
-        MAIL_PASSWORD: await promptSecret('交大邮箱密码（仅在首次访问邮箱时验证）'),
+        MAIL_PASSWORD: await promptSecret('交大邮箱密码（Dela 预设为 jAccount 密码）'),
       };
       break;
     }
     default:
       fail('请选择 campus、canvas、jcourse、shuiyuan 或 mail。');
   }
-  if (['canvas', 'shuiyuan', 'jcourse'].includes(service)) await verifyAccess(service, fields);
+  if (service !== 'campus') await verifyAccess(service, fields);
   store.update(fields);
   console.log(`${service} 已在本机配置。`);
 }

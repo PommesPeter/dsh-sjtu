@@ -6,6 +6,7 @@ const usage = `上海交大校园服务 · dsh-sjtu
 用法：dsh plugin --profile web exec dsh-sjtu <命令>
   status                                  查看本机配置状态
   doctor [--probe]                        检查 Dela 路径或逐个探测技能
+  companion                               启动远程 Web 的本机校园登录助手
   login                                   交互选择要配置的服务
   login campus [teaching|graduate|classroom|pan]  在独立浏览器登录
   login canvas                            绑定 Canvas 令牌
@@ -27,6 +28,10 @@ async function main([action, service, option, ...rest]) {
       if (option || (service && service !== '--probe')) fail(usage);
       const { doctor } = await import('./services/dela.mjs');
       return console.log(JSON.stringify(await doctor({ probe: service === '--probe' }), null, 2));
+    }
+    case 'companion': {
+      const { companion } = await import('./companion.mjs');
+      return companion();
     }
     case 'status':
       return console.log(JSON.stringify(settings(store).status(), null, 2));

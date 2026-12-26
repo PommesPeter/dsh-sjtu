@@ -271,7 +271,12 @@
         if(managed || configured) identity.append(node('span',status,'state'));
         text.append(identity, node('span',item.description,'caption'));
         tab.append(tile, text, node('span',action,'action'));
-        tab.onclick = () => selectService(key);
+        tab.onclick = async () => {
+          if(busy) return;
+          const login=key==='campus' && !open && !configured && !managed;
+          await selectService(key);
+          if(login && selected==='campus' && !busy) beginCampus();
+        };
         row.append(tab);
         if(open) row.append(editor);
         $('services').append(row);
@@ -337,10 +342,11 @@
       if (mode === 'disconnect') {
         detail.append(node('h3', `确认断开${name}的连接？`), node('p', campus
           ? state.deviceConnected
-            ? state.deviceRemembered ? '将断开远程连接。助手会保留本机登录，如需删除，请在助手窗口选择「忘记登录」。' : '将断开远程连接并结束本机助手的临时会话。'
+            ? state.deviceRemembered ? '断开后仍会记住本机登录。要清除本机凭据，请选择「忘记登录」。' : '将断开连接并结束本机临时会话。'
             : '将清除所有校园站点共用的 jAccount 会话。已缓存的数据和已下载的文件会保留。'
           : '这将移除 dsh 保存的凭据。已缓存的数据和已下载的文件会保留。'));
-        actions(button('cancel', '取消'), button('disconnect', '确认断开', 'primary'));
+        const forget=campus && state.deviceRemembered && currentLink()?.active ? [button('forget','忘记登录','danger')]:[];
+        actions(...forget,button('cancel', '取消'), button('disconnect', '确认断开', 'primary'));
         return;
       }
       if (campus && !grant) {
@@ -362,23 +368,19 @@
         if (!campus && configured) actions(button('verify', '验证连接', 'primary'));
         return;
       }
-      if (campus && state.deviceConnected) {
-        detail.append(node('p', state.deviceRemembered
-          ? '本机助手已记住登录。断开远程连接后仍会保留，如需删除，请在助手窗口选择「忘记登录」。'
-          : '本机助手正在使用临时会话，断开后需重新登录。','hint'),
-          node('p','请保留助手窗口和独立账号页，在本机确认每次查询。','hint'));
+      if(campus && state.deviceConnected){
+        detail.append(node('p',state.deviceRemembered?'本机已经记住 jAccount 登录。':'本次为临时会话，关闭连接后需重新验证。','hint'),node('p',frame?'可以关闭此面板，保留 dsh 页面即可。查询时请在本机确认。':'请保留这个标签页，回到 dsh 提问时本机会提示确认查询。','hint'));
+        if(!frame){$('back').target='_blank';$('back').rel='noopener noreferrer';$('back').lastChild.textContent='打开 dsh';}
         actions(button('remove','断开连接','danger'));return;
       }
-      if (campus && !state.desktop && !configured) {
-        if(frame){
-          detail.append(node('p','此 dsh 在远端运行。打开独立账号页后，可通过本机助手在学校官网登录。密码和校园 Cookie 留在你的电脑上。','hint'),link('在新标签页登录',location.pathname+'#campus'));return;
+      if(campus && !state.desktop && !configured){
+        if(connecting){
+          detail.append(node('h3','等待 jAccount 验证'),node('p','请在弹出的交大统一身份认证窗口完成登录。验证成功后将自动返回，最长等待 5 分钟。','hint'));
+          actions(button('stop-device','取消登录'));return;
         }
-        detail.append(node('p','请在自己的电脑上启动助手。校园密码和 Cookie 留在本机，每次只读查询经你确认后才会将结果发给 dsh。'));
-        if(device){actions(button('stop-device','取消本机连接'));return;}
-        const setup=node('details');setup.append(node('summary','首次使用 · 在电脑上启动助手'),node('p','需要 Node.js 24 和 Chrome 或 Edge。解压 1.4.0 源码包，双击「校园登录助手」（Windows 用 .cmd，macOS 用 .command），或在解压目录运行以下命令。保留终端即可，无需安装 dsh。'),node('pre','npm ci\nnode cli.mjs companion','command'));detail.append(setup);
-        detail.append(node('p','助手首次打开时默认勾选「记住登录」，可取消勾选。系统钥匙串不可用时仅临时登录。','hint'));
-        actions(button('device','打开本机助手','primary'));
-        return;
+        detail.append(node('p','将由本机浏览器打开交大统一身份认证，校园密码和 Cookie 留在本机。'));
+        const setup=node('details');setup.append(node('summary','首次使用或没有弹出窗口？'),node('p','远程网页需要已启动的本机登录组件。解压 1.5.0 源码包，双击「校园登录助手」（Windows 用 .cmd，macOS 用 .command），保留程序运行。若浏览器询问本地网络权限，请核对来源后允许。'),node('p','请使用最新版，并检查本机组件显示的可信地址与本页来源一致。'));
+        detail.append(setup);actions(button('device','前往学校登录','primary'));return;
       }
       if (configured && mode === 'view' && !grant) {
         if (!campus) detail.append(node('p','已保存此服务的凭据。验证连接可以检查授权是否仍然有效。','hint'));
@@ -437,7 +439,7 @@
           reset();
         }
         if (next !== undefined) selected = next;
-        if(body.action==='disconnect' && body.service==='campus' && device)detach(device,'');
+        if(body.action==='disconnect' && body.service==='campus')await currentLink()?.close();
         state = result;
         render();
         const messages = { connect: '已连接。', verify: '连接验证通过。', disconnect: '已断开连接。', cancel: '已取消授权。' };
@@ -472,7 +474,7 @@
         if(current!==grant || busy)return;
         if(!data.ok)throw Error(data.message||'登录中断，请重试。');
         if(data.waiting){loginTimer=setTimeout(()=>checkWindow(current),1800);return;}
-        reset();state=data;render();$('notice').textContent=data.message;
+        reset();state=data;render();$('notice').textContent='校园统一登录成功。';window.focus();focusService('campus');
       }catch(e){if(current===grant){reset();render();$('error').textContent=e.message;}}
     }
     function focusService(key) {
@@ -483,6 +485,7 @@
     }
     function selectService(key) {
       if (busy) return;
+      if(connecting)cancelLocal();
       const next = key === selected ? null : key;
       if (grant) return request({ action: 'cancel', service: selected, flow: grant.flow }, next);
       clearMessages();
@@ -500,12 +503,16 @@
       else if (id === 'token' && /\s/.test(value)) input.setCustomValidity('请仅粘贴完整的令牌或密钥。');
       return input.reportValidity() ? value : '';
     }
-    detail.addEventListener('click', event => {
+    detail.addEventListener('click', async event => {
       const action = event.target.closest('button')?.dataset.action;
       if (!action || busy) return;
       clearMessages();
-      if(action==='device')return launchLocal();
-      if(action==='stop-device' && device)return detach(device,'已取消。');
+      if(action==='device')return beginCampus();
+      if(action==='stop-device')return cancelLocal();
+      if(action==='forget'){
+        if(!confirm('清除本机保存的 jAccount 登录并断开此连接？'))return;
+        try{await currentLink().close(true);await request({action:'disconnect',service:'campus'});$('notice').textContent='本机登录已清除。'}catch{$('error').textContent='未能清除，请确认本机组件仍在运行。'}return;
+      }
       if (action === 'cancel' && !grant && mode==='view') return selectService(selected);
       if (action === 'edit' || action === 'remove' || (action === 'cancel' && !grant)) {
         mode = action === 'edit' ? 'edit' : action === 'remove' ? 'disconnect' : 'view';
@@ -543,59 +550,42 @@
       if (grant && !busy) post({ action: 'cancel', service: selected, flow: grant.flow }, true).catch(() => {});
     });
     window.addEventListener('pageshow', event => { if (event.persisted) request({ action: 'status' }); });
-    const localOrigin='http://127.0.0.1:47831';
-    let device;
-    async function relay(action,fields,keepalive=false){
-      const result=await fetch(location.pathname,{method:'POST',credentials:'same-origin',redirect:'error',keepalive,cache:'no-store',headers:{'Content-Type':'application/json','X-SJTU-Panel':'1','X-SJTU-Device':'1'},body:JSON.stringify({action,service:'campus',...fields})});
-      const data=await result.json();if(!data.ok)throw Error(data.message);return data;
+    // Keep the transport in the dsh document so closing an embedded settings section does not sign out.
+    const owner=frame ? parent.document : document;
+    const relayId='sjtu-campus-transport';
+    let connecting=null;
+    function currentLink(){return owner.getElementById(relayId)?.contentWindow?.campusLink}
+    function linkReady(){
+      const existing=currentLink();if(existing)return Promise.resolve(existing);
+      owner.getElementById(relayId)?.remove();
+      const relay=owner.createElement('iframe');relay.id=relayId;relay.hidden=true;relay.title='校园会话连接';
+      relay.src=location.pathname+'?view=campus-link';
+      return new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(Error('请刷新 dsh 再试。')),10000);
+        relay.onload=()=>{clearTimeout(timeout);const controller=currentLink();if(controller)resolve(controller);else reject(Error('请刷新 dsh 再试。'))};
+        owner.body.append(relay);
+      });
     }
-    function detach(d,reason){
-      if(device!==d)return;
-      device=null;clearInterval(d.watch);clearTimeout(d.wait);
-      d.win.postMessage({type:'sjtu-end'},localOrigin);
-      if(d.flow)relay('unpair',{flow:d.flow},true).catch(()=>{});
-      if(d.flow){state.services.campus.configured=false;state.campusSites=[];state.deviceConnected=false;state.deviceRemembered=false;}
-      if(selected==='campus'&&!grant&&!busy){render();clearMessages();$('notice').textContent=reason;}
+    function cancelLocal(){
+      connecting=null;currentLink()?.close();render();clearMessages();$('notice').textContent='已取消登录。';
     }
-    async function listen(d){
-      while(device===d){
-        const {job}=await relay('poll',{flow:d.flow});
-        if(device!==d)return;
-        if(job){d.win.postMessage({type:'sjtu-query',job},localOrigin);if(selected==='campus')$('notice').textContent='有一项查询待确认，请查看本机助手窗口。'}
+    async function beginCampus(){
+      if(state.desktop)return request({action:'start',service:'campus'});
+      if(connecting)return;
+      const attempt=connecting={};clearMessages();render();$('refresh').disabled=true;
+      try{
+        const controller=await linkReady();if(connecting!==attempt)return;
+        const data=await controller.login(true);
+        if(connecting!==attempt)return;
+        connecting=null;state=data;render();$('notice').textContent='校园统一登录成功。';
+        window.focus();focusService('campus');
+      }catch(e){
+        if(connecting!==attempt)return;
+        connecting=null;render();$('error').textContent=e.name==='TypeError'||/Failed to fetch|NetworkError|Load failed/i.test(e.message)?'未能连接本机登录组件。请先启动 1.5.0 版校园登录助手，并允许浏览器访问本地网络。':e.message;
+        const details=detail.querySelector('details');if(details)details.open=true;
       }
     }
-    function launchLocal(){
-      if(device)detach(device,'');
-      const win=window.open(localOrigin+'/','_blank','popup,width=620,height=640');
-      if(!win){$('error').textContent='请允许本页面打开登录助手弹窗。';return;}
-      const d=device={win};render();
-      $('notice').textContent='正在连接本机助手…';
-      d.wait=setTimeout(()=>detach(d,'未连接到本机助手。请先在本机启动助手，再重试。'),9000);
-      d.watch=setInterval(()=>{if(win.closed)detach(d,'本机助手已关闭。')},1500);
-    }
-    addEventListener('message',async event=>{
-      const d=device;if(!d||event.origin!==localOrigin||event.source!==d.win)return;
-      try{
-        const m=event.data;
-        if(m?.type==='sjtu-listening' && !d.invited){
-          if(m.version!==2)return detach(d,'请将本机助手更新至 1.4.0，重启助手后再连接。');
-          clearTimeout(d.wait);
-          d.invited=true;
-          d.win.postMessage({type:'sjtu-invite',version:2},localOrigin);
-          if(selected==='campus')$('notice').textContent='请在本机助手中确认来源并完成学校登录。';
-        } else if(m?.type==='sjtu-ready' && d.invited && !d.pairing){
-          if(m.version!==2 || typeof m.remembered!=='boolean')return detach(d,'请将本机助手更新至 1.4.0，重启助手后再连接。');
-          d.pairing=true;
-          const data=await relay('pair',{version:2,remembered:m.remembered});
-          if(d!==device){await relay('unpair',{flow:data.flow});return;}
-          d.flow=data.flow;state=data;if(selected==='campus'&&!grant&&!busy){render();$('notice').textContent='已通过学校接口验证。'}
-          await listen(d);
-        }else if(m?.type==='sjtu-result'&&d.flow){
-          await relay('reply',{flow:d.flow,id:m.id,result:m.result});if(selected==='campus')$('notice').textContent=m.result?'已返回查询结果。':'查询未获批准或执行失败。';
-        }else if(m?.type==='sjtu-end')detach(d,'本机助手已断开。');
-      }catch{detach(d,'本机连接已结束。')}
-    });
-    addEventListener('pagehide',()=>{if(device)detach(device,'')});
+    addEventListener('pagehide',()=>{if(connecting)currentLink()?.close()});
     if(location.hash==='#campus')selected='campus';
     request({ action: 'status' });
   </script>

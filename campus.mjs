@@ -89,13 +89,14 @@ export async function startCampus(saved) {
     async function check(signal) {
       signal.throwIfAborted();
       if (!browser.isConnected() || !context.pages().length) fail('登录窗口已关闭。');
-      const reached = context.pages().some((p) =>
-        p.frames().some((f) => {
-          const u = URL.parse(f.url());
-          return u?.origin === 'https://i.sjtu.edu.cn' && !u.pathname.startsWith('/jaccountlogin');
-        }),
-      );
-      if (!reached || Date.now() < retryAt) return null;
+      // As in Dela, the login window itself must have returned to the teaching portal.
+      const target = URL.parse(page.url());
+      if (
+        target?.origin !== 'https://i.sjtu.edu.cn' ||
+        target.pathname.startsWith('/jaccountlogin') ||
+        Date.now() < retryAt
+      )
+        return null;
       const current = browserJar(await context.cookies());
       if (!current.serializeSync().cookies.length) return null;
       try {

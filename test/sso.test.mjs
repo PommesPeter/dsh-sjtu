@@ -156,7 +156,7 @@ test('desktop post-login binding persists school refresh cookies, rejects incomp
   assert.throws(() => serverVault(undefined, dir));
 });
 
-test('legacy single-site helper cannot claim multi-site approval; v2 status and disconnect reveal no credential', async (t) => {
+test('legacy single-site helper cannot claim multi-site approval; v3 status and disconnect reveal no credential', async (t) => {
   if (process.platform !== 'linux') return;
   const m = accountManager({ SJTU_WEB_STORE: 'memory' });
   t.after(() => m.dispose());
@@ -171,7 +171,8 @@ test('legacy single-site helper cannot claim multi-site approval; v2 status and 
       )
     ).json();
   assert.equal((await action({ action: 'pair', site: 'teaching' })).ok, false);
-  const info = await action({ action: 'pair', version: 2, remembered: true });
+  assert.equal((await action({ action: 'pair', version: 2, remembered: true })).ok, false);
+  const info = await action({ action: 'pair', version: 3, remembered: true });
   assert(info.deviceConnected && info.deviceRemembered);
   assert.equal(m.config().get('CAMPUS_JAR'), undefined);
   const result = await action({ action: 'disconnect' });

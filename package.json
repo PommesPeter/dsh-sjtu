@@ -1,6 +1,6 @@
 {
   "name": "dsh-sjtu",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "上海交通大学校园服务 · DeepSeek Harness plugin inspired by Dela",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -17,7 +17,7 @@
     "*.mjs",
     "client.js",
     "accounts.html",
-    "companion.html",
+    "campus-link.html",
     "services",
     "cordis.patch.yml",
     "NOTICE.md",

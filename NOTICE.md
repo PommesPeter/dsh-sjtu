@@ -8,4 +8,6 @@
 
 2026-12-23，1.4.0：统一校园入口、按需后台 SSO、跨请求会话续期与凭据保存，参考 `campus/main/{teaching,session,cookies}.ts`、`timetable/main/graduate.ts`、`classroom/main/api.ts`、`canvas/main/api.ts` 与 `pan/main/api.ts`。
 
+1.5.0：参照 [Dela 官方登录回调](https://github.com/Chang-Yo/Dela/blob/74e3f38/src/sjtu/campus/main/teaching.ts) 实现单击启动、主窗口回跳校验和自动返回，远程模式使用用户电脑上的可信本机组件。
+
 宿主：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT），使用其公开 `dsh.bundle` 和工具 SDK。运行时依赖由包管理器另行安装，各自适用其原许可证。本项目不代表学校、Dela 或 DeepSeek 官方。

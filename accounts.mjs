@@ -26,7 +26,7 @@ const input = z.union([
   z.strictObject({
     action: z.literal('pair'),
     service: z.literal('campus'),
-    version: z.literal(2),
+    version: z.literal(3),
     remembered: z.boolean(),
   }),
   z.strictObject({ action: z.enum(['poll', 'unpair']), service: z.literal('campus'), flow }),
@@ -260,13 +260,17 @@ export function accountManager(env = process.env) {
         headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' },
       });
     if (request.method === 'GET') {
-      const page = readFileSync(new URL('./accounts.html', import.meta.url), 'utf8');
+      const link = new URL(request.url).searchParams.get('view') === 'campus-link';
+      const page = readFileSync(
+        new URL(link ? './campus-link.html' : './accounts.html', import.meta.url),
+        'utf8',
+      );
       const nonce = randomUUID();
       return new Response(page.replaceAll('<script>', `<script nonce="${nonce}">`), {
         headers: {
           ...headers,
           'content-type': 'text/html; charset=utf-8',
-          'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'`,
+          'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' ${link ? 'http://127.0.0.1:47831' : ''}; frame-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'`,
         },
       });
     }

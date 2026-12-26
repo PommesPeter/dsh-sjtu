@@ -24,7 +24,8 @@ function fakeWindow(t) {
     goto: async (url) => {
       s.entry = url;
     },
-    frames: () => [{ url: () => s.location }],
+    url: () => s.location,
+    frames: () => [{ url: () => 'https://i.sjtu.edu.cn/iframe' }],
   };
   t.mock.method(chromium, 'launch', async (opts) => {
     assert.equal(opts.headless, false);
@@ -134,7 +135,7 @@ test('remote session transports only named operations, preserves approval failur
   });
   t.after(dispose);
   const post = (data) => submit(handler, { service: 'campus', ...data });
-  const { flow } = await post({ action: 'pair', version: 2, remembered: true });
+  const { flow } = await post({ action: 'pair', version: 3, remembered: true });
   assert.ok(flow);
   const ask = () => tools.get('sjtu_online_schedule').execute({ week: 5 }, { signal: signal() });
   const result = ask();

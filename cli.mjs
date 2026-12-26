@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { login } from './auth.mjs';
-import { createIO, fail, groups, ServiceError, settings, vault } from './runtime.mjs';
+import { companionVault, createIO, fail, groups, ServiceError, settings, vault } from './runtime.mjs';
 
 const usage = `上海交大校园服务 · dsh-sjtu
 用法：dsh plugin --profile web exec dsh-sjtu <命令>
   status                                  查看本机配置状态
   doctor [--probe]                        检查 Dela 路径或逐个探测技能
-  companion                               启动远程 Web 的本机校园登录助手
+  companion                               启动远程 Web 的本机校园登录组件
+  companion forget                        关闭组件后清除本机记住的校园登录
   login                                   交互选择要配置的服务
   login campus                            一次 jAccount 登录，四个校园站点共用
   login canvas                            绑定 Canvas 令牌
@@ -30,6 +31,11 @@ async function main([action, service, option, ...rest]) {
       return console.log(JSON.stringify(await doctor({ probe: service === '--probe' }), null, 2));
     }
     case 'companion': {
+      if (service === 'forget' && !option) {
+        companionVault().clear();
+        return console.log('已清除本机助手保存的校园登录。');
+      }
+      if (service) fail(usage);
       const { companion } = await import('./companion.mjs');
       return companion();
     }

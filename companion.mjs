@@ -79,116 +79,207 @@ export async function localCampus(current, remember, disk = companionVault()) {
       remembered = false;
     }
   }
-  current.ready = true;
   return remembered;
 }
 
-// The helper accepts same-origin requests from its own loopback page only. The campus session stays here.
-export async function companion() {
-  const address = '127.0.0.1:47831';
+// The companion is bound to one explicitly trusted Web origin and one active browser tab.
+export function trustedOrigin(value) {
+  const parsed = URL.parse(value);
+  if (
+    !parsed ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== '/' ||
+    parsed.search ||
+    parsed.hash ||
+    (parsed.protocol !== 'https:' &&
+      !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)))
+  )
+    fail('请将 SJTU_DSH_ORIGIN 设为本人的 dsh Web 来源（协议和域名，不包含路径、令牌或参数）。');
+  return parsed.origin;
+}
+
+function configuredOrigin() {
+  let value = process.env.SJTU_DSH_ORIGIN;
+  if (!value) {
+    try {
+      value = readFileSync(new URL('./companion-origin.txt', import.meta.url), 'utf8').trim();
+    } catch {
+      fail('启动前请配置 SJTU_DSH_ORIGIN 为你的 dsh Web 来源。');
+    }
+  }
+  return trustedOrigin(value);
+}
+
+// A query's consent is always collected locally, outside the remote page and the school sign-in session.
+async function approveQuery(origin, tool, args, signal) {
+  signal.throwIfAborted();
+  const { chromium } = await import('playwright-core');
+  const browser = await chromium.launch({
+    headless: false,
+    channel: process.env.SJTU_BROWSER || 'chrome',
+    args: ['--window-size=680,550'],
+  });
+  const close = () => {
+    void browser.close().catch(() => {});
+  };
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    signal.throwIfAborted();
+    const page = await browser.newPage({ viewport: null });
+    await page.setContent(
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>确认校园查询</title><style>body{max-width:590px;margin:36px auto;padding:0 20px;font:14px/1.65 system-ui;color-scheme:light dark;color:CanvasText;background:Canvas}h1{font-size:21px}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8885;border-radius:14px;padding:14px}button{margin-right:10px;padding:9px 18px;font:inherit;border:1px solid #8886;border-radius:12px;cursor:pointer}button:last-child{background:CanvasText;color:Canvas}</style><h1>允许本次只读查询？</h1><p></p><pre></pre><button>拒绝</button><button>仅允许这一次</button></html>`,
+    );
+    await page.evaluate(
+      ({ origin, name, description, args }) => {
+        document.querySelector('p').textContent = '结果将发给 ' + origin + ' 的当前 dsh 会话。';
+        document.querySelector('pre').textContent =
+          description + '\n' + name + '\n' + JSON.stringify(args, null, 2);
+        document.querySelectorAll('button').forEach(
+          (el, i) =>
+            (el.onclick = (e) => {
+              if (e.isTrusted) document.body.dataset.approval = i ? 'yes' : 'no';
+            }),
+        );
+      },
+      { origin, name: tool.name, description: tool.description, args },
+    );
+    await page.bringToFront();
+    await page.waitForFunction(() => document.body.dataset.approval, null, { timeout: 90000 });
+    return await page.evaluate(() => document.body.dataset.approval === 'yes');
+  } catch {
+    return false;
+  } finally {
+    signal.removeEventListener('abort', close);
+    await browser.close().catch(() => {});
+  }
+}
+
+export function localServer(trusted) {
+  const origin = trustedOrigin(trusted);
   let session;
-  const pages = new Map();
   function clear() {
     const old = session;
     session = undefined;
-    if (old) {
-      clearTimeout(old.timer);
-      old.signal.abort();
-      old.access?.invalidate();
-      void old.grant?.close().catch(() => {});
+    if (!old) return;
+    clearTimeout(old.timer);
+    old.signal.abort();
+    old.access?.invalidate();
+    void old.grant?.close().catch(() => {});
+  }
+  async function login(current, remember) {
+    try {
+      const remembered = await localCampus(current, remember && process.env.SJTU_REMEMBER !== '0');
+      if (session !== current) return;
+      current.remembered = remembered;
+      current.ready = true;
+      clearTimeout(current.timer);
+      current.timer = setTimeout(clear, 90000);
+    } catch (err) {
+      if (session !== current) return;
+      current.error = err instanceof ServiceError ? err.message : '登录已取消，或未能打开学校页面。';
+      clearTimeout(current.timer);
+      current.timer = setTimeout(clear, 15000);
     }
   }
   const server = createServer(async (req, res) => {
-    const send = (code, data) => {
+    const send = (status, data) => {
       if (!res.writableEnded) {
-        res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify(data));
       }
     };
-    if (req.headers.host !== address || req.url !== '/') return send(403, {});
-    if (req.method === 'GET') {
-      const nonce = randomUUID();
-      for (const [id, time] of pages) if (Date.now() - time > 300000) pages.delete(id);
-      pages.set(nonce, Date.now());
-      res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none';form-action 'none'`,
+    if (
+      req.headers.host !== '127.0.0.1:' + server.address().port ||
+      req.url !== '/session' ||
+      req.headers.origin !== origin
+    )
+      return send(403, {});
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Methods': 'POST',
+        'Access-Control-Allow-Headers': 'Content-Type, X-SJTU-Local',
+        'Access-Control-Allow-Private-Network': 'true',
       });
-      res.end(
-        readFileSync(new URL('companion.html', import.meta.url), 'utf8').replace(
-          '<script>',
-          `<script nonce="${nonce}">`,
-        ),
-      );
+      res.end();
       return;
     }
-    const id = req.headers['x-sjtu-local'];
     if (
       req.method !== 'POST' ||
-      req.headers.origin !== `http://${address}` ||
-      !id ||
-      (!pages.has(id) && session?.id !== id)
+      req.headers['content-type'] !== 'application/json' ||
+      req.headers['x-sjtu-local'] !== '3'
     )
       return send(403, {});
     try {
       let raw = '';
+      req.setEncoding('utf8');
       for await (const chunk of req) {
         raw += chunk;
         if (raw.length > 16384) return send(413, {});
       }
-      const { action, remember, name, args } = JSON.parse(raw);
-      if (action === 'forget') {
-        if (session && session.id !== id) fail('请从已连接的助手窗口清除登录。');
-        clear();
-        companionVault().clear();
-        return send(200, { ok: true });
-      }
+      const { action, id, remember, name, args } = JSON.parse(raw);
       if (action === 'start') {
-        if (!pages.delete(id) || typeof remember !== 'boolean') return send(400, {});
-        if (session) fail('另一个窗口已经连接，请先在原窗口断开。');
-        const current = { id, signal: new AbortController(), timer: setTimeout(clear, 300000) };
+        if (typeof remember !== 'boolean') return send(400, {});
+        if (session?.error) clear();
+        if (session) fail('已有一个校园连接，请先在原 dsh 页面断开，或重启本机助手。');
+        const current = { id: randomUUID(), signal: new AbortController(), timer: setTimeout(clear, 300000) };
         session = current;
-        try {
-          const remembered = await localCampus(current, remember);
-          if (session !== current) return send(410, {});
-          clearTimeout(current.timer);
-          current.timer = setTimeout(clear, 90000);
-          return send(200, { ok: true, remembered });
-        } catch (e) {
-          if (current === session) clear();
-          throw e;
-        }
+        void login(current, remember);
+        return send(200, { ok: true, id: current.id });
       }
-      if (session?.id !== id) return send(410, {});
+      if (!session || session.id !== id) return send(410, { message: '本机连接已结束。' });
+      const current = session;
       if (action === 'close') {
         clear();
         return send(200, { ok: true });
       }
-      if (!session.ready) return send(409, {});
-      session.timer.refresh();
-      if (action === 'ping') return send(200, { ok: true });
-      if (action !== 'query') return send(400, {});
+      if (action === 'status') {
+        if (current.error) {
+          clear();
+          return send(400, { message: current.error });
+        }
+        if (current.ready) current.timer.refresh();
+        return send(200, { ok: true, ready: !!current.ready, remembered: !!current.remembered });
+      }
+      if (!current.ready) return send(409, {});
+      if (action === 'forget') {
+        clear();
+        companionVault().clear();
+        return send(200, { ok: true });
+      }
+      if (action !== 'query' || current.busy) return send(409, {});
       const spec = localQuery(name, args);
-      const signal = AbortSignal.any([session.signal.signal, AbortSignal.timeout(75000)]);
-      const result = await spec.run(args, session.io(signal));
-      signal.throwIfAborted();
-      send(200, { ok: true, result });
-    } catch (error) {
-      send(400, {
-        message: error instanceof ServiceError ? error.message : '登录或查询失败，请检查浏览器与学校网络。',
-      });
+      current.busy = true;
+      const signal = AbortSignal.any([current.signal.signal, AbortSignal.timeout(115000)]);
+      try {
+        if (!(await approveQuery(origin, spec, args, signal))) return send(200, { ok: true, result: null });
+        signal.throwIfAborted();
+        const result = await spec.run(args, current.io(signal));
+        signal.throwIfAborted();
+        send(200, { ok: true, result });
+      } finally {
+        current.busy = false;
+      }
+    } catch (err) {
+      send(400, { message: err instanceof ServiceError ? err.message : '本机请求未完成。' });
     }
   });
-  server.requestTimeout = 30000;
+  server.on('close', clear);
+  server.requestTimeout = 15000;
+  return server;
+}
+
+export async function companion() {
+  const origin = configuredOrigin();
+  const server = localServer(origin);
   server.listen(47831, '127.0.0.1');
   await once(server, 'listening');
   console.log(
-    '交大登录助手已就绪。请回到 dsh Web → 交大账号 → 校园统一登录，打开本机助手并授权。按 Ctrl+C 断开。',
+    `已允许 ${origin} 启动校园登录。请在该网页点击「校园统一登录」，学校窗口将自动弹出。关闭终端即可停止。`,
   );
   const stop = () => {
-    clear();
     server.close();
     server.closeAllConnections();
   };

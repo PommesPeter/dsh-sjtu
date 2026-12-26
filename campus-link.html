@@ -1,0 +1,52 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>校园会话</title>
+<script>
+// Kept in the dsh tab, independent of the lifetime of the settings or command dialog.
+const endpoint='http://127.0.0.1:47831/session';
+let current;
+async function post(url,body,local,keepalive=false){
+  const response=await fetch(url,{method:'POST',credentials:local?'omit':'same-origin',cache:'no-store',redirect:'error',keepalive,
+    headers:{'Content-Type':'application/json',...(local?{'X-SJTU-Local':'3'}:{'X-SJTU-Panel':'1','X-SJTU-Device':'1'})},body:JSON.stringify(body)});
+  const data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'校园连接已结束。');return data;
+}
+function local(d,action,fields={}){return post(endpoint,{action,id:d.id,...fields},true,action==='close')}
+function remote(d,action,fields={}){return post(location.pathname,{action,service:'campus',flow:d.flow,...fields},false,action==='unpair')}
+function stop(d){
+  if(current!==d)return;
+  current=null;clearInterval(d.heartbeat);
+  if(d.id)local(d,'close').catch(()=>{});
+  if(d.flow)remote(d,'unpair').catch(()=>{});
+}
+async function listen(d){
+  try{
+    while(current===d){
+      const {job}=await remote(d,'poll');
+      if(current!==d)return;
+      if(!job)continue;
+      const {result}=await local(d,'query',{name:job.name,args:job.args}).catch(()=>({result:null}));
+      if(current===d)await remote(d,'reply',{id:job.id,result});
+    }
+  }finally{stop(d)}
+}
+async function login(remember){
+  if(current)throw Error('已在连接，请勿重复登录。');
+  const d=current={};
+  try{
+    const start=await local(d,'start',{remember});d.id=start.id;
+    if(current!==d){await local(d,'close');throw Error('登录已取消。')}
+    for(;;){
+      if(current!==d)throw Error('登录已取消。');
+      const status=await local(d,'status');
+      if(current!==d)throw Error('登录已取消。');
+      if(status.ready){
+        const data=await remote(d,'pair',{version:3,remembered:status.remembered});d.flow=data.flow;
+        if(current!==d){await remote(d,'unpair');throw Error('登录已取消。')}
+        d.heartbeat=setInterval(()=>local(d,'status').catch(()=>stop(d)),20000);
+        listen(d).catch(()=>{});return data;
+      }
+      await new Promise(resolve=>setTimeout(resolve,800));
+    }
+  }catch(e){stop(d);throw e}
+}
+window.campusLink={login,get active(){return !!current},async close(forget=false){const d=current;if(!d)return;if(forget)await local(d,'forget');stop(d)}};
+addEventListener('pagehide',()=>{if(current)stop(current)});
+</script></html>

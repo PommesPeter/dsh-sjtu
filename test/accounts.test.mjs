@@ -79,7 +79,7 @@ test('panel rejects non-panel writes, unknown fields, environment overrides and 
     400,
   );
   if (process.platform === 'linux')
-    assert.equal((await post({ action: 'start', service: 'campus', site: 'graduate' })).status, 400);
+    assert.equal((await post({ action: 'start', service: 'campus' })).status, 400);
   await manager.dispose();
 });
 

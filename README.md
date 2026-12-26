@@ -8,7 +8,7 @@
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-dsh plugin --profile web add ./dsh-sjtu-1.3.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.4.0.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -21,7 +21,7 @@ dsh web
 
 - Canvas、jCourse、邮箱（IMAP）和水源授权均先在线验证再保存；校验失败保留原绑定。水源默认只读，发起后 5 分钟内在面板粘贴官方授权页的密文。断开仅清除当前绑定；撤销令牌请前往相应网站。环境变量托管的服务只能在部署端更换。
 - 校园统一登录在独立 Chrome / Edge 窗口进行，用户直接在学校页面完成 jAccount 与二次验证。插件检查目标站点的受保护接口，成功后自动关闭并连接。关闭窗口或点「取消登录」会放弃本次登录。无桌面的远程 dsh 使用下文的本机助手。
-- 默认使用系统钥匙串。无 Secret Service 的服务器可以设置 `SJTU_WEB_STORE=memory` 后启动 `dsh web`：面板绑定只在插件进程中生效，重启、卸载或重新加载插件即失效。CLI 是单独进程，不共享这些临时绑定；在这种环境中请通过面板登录，并用 `/sjtu status` 查看状态。邮件发送仍须使用有发信凭据的本地 CLI。注销或重启不会清理已下载的数据与会话历史。
+- 个人桌面默认使用系统钥匙串。服务器如需重启自动恢复，设置 `SJTU_WEB_STORE=server`，由部署的密钥管理器为每次启动注入同一份 `SJTU_VAULT_KEY`（密码学随机生成的 32 字节密钥的标准 Base64 值）。加密数据文件为 `~/.dsh-sjtu/web/accounts.bin`，用 AES-256-GCM 加密，必须持久保留该目录。不要将密钥写在 Web 配置、脚本、对话或项目中。若密钥缺失或错误，不会覆盖已有数据。使用 `SJTU_WEB_STORE=memory` 可改为临时模式。1.3.0 临时模式升级后需重新连接一次。Web 的服务端凭据库和个人 CLI 的系统钥匙串彼此独立，邮件发送仍须在配置了发信凭据的个人终端操作。
 - Dela 桥接模式通过 Dela 桌面客户端管理账号。
 
 在有系统钥匙串的电脑上，也可使用原有 CLI：
@@ -39,9 +39,11 @@ npm ci
 node cli.mjs companion
 ```
 
-也可以在已有本地插件的电脑上使用 `dsh plugin --profile web exec dsh-sjtu companion`。助手只监听本机 `127.0.0.1:47831`。在同一台电脑上使用浏览器访问远程 dsh 的 `/sjtu login` → 校园统一登录 → 在新标签页登录。选择站点，点击「打开本机助手」，核对来源地址，再点「打开学校登录页」。如浏览器询问是否允许打开弹窗或连接本地网络，仅对自己的实例授权。用 Edge 时请先设置 `SJTU_BROWSER=msedge`。
+也可以在已有本地插件的电脑上使用 `dsh plugin --profile web exec dsh-sjtu companion`。助手只监听本机 `127.0.0.1:47831`。在同一台电脑上使用浏览器访问远程 dsh 的 `/sjtu login` → 校园统一登录 → 在新标签页登录。点击「打开本机助手」，核对来源地址，再点「连接 jAccount」。请使用 1.4.0 及以上版本的助手，旧单站助手无法使用此连接。如浏览器询问是否允许打开弹窗或连接本地网络，仅对自己的实例授权。用 Edge 时请先设置 `SJTU_BROWSER=msedge`。
 
-登录完成后，保留账号标签页和助手窗口，回到原 dsh 会话提问。助手只执行所选站点的只读查询，每次都在本机显示工具与参数，点击允许后才将结果传给远端。校园账号密码、验证码、登录 Cookie 均不经过云端面板。助手不接收任意 URL、路径或命令。支持教务网成绩、开课、课表等查询，研究生实时课表，课堂课程、录像列表、画面与文稿，以及云盘目录。一次连接一个站点；导出、下载、课表落盘和云盘写入请使用桌面模式。断开连接、关闭助手或停止本机命令后会清除本机临时会话。浏览器休眠导致连接超时时请重连。
+登录完成后，保留账号标签页和助手窗口，回到原 dsh 会话提问。助手用同一个 jAccount 会话处理四个站点的只读查询，每次都在本机显示工具与参数，点击允许后才将结果传给远端。校园账号密码、验证码、登录 Cookie 均不经过云端面板。助手不接收任意 URL、路径或命令。支持教务网成绩、开课、课表等查询，研究生实时课表，课堂课程、录像列表、画面与文稿，以及云盘目录。导出、下载、课表落盘和云盘写入请使用桌面模式。
+
+勾选「记住校园登录」（默认开启）会在本机钥匙串和 `~/.dsh-sjtu/companion/accounts.bin` 加密保留校园会话。重新打开后仍需确认与 dsh 配对，先验证保存的会话，有效就不再要求输入密码。无可用钥匙串时仅临时登录。断开远端连接不会删除记住的登录；切换账号时先在本机助手选择「忘记登录」。学校登录过期、撤销或要求二次认证时，请在官方窗口重新验证。浏览器休眠导致连接超时时，重新连接助手即可。
 
 ## 邮箱如何获取数据
 
@@ -71,7 +73,7 @@ node cli.mjs companion
 - `sjtu_refresh_assignments` 同步作业，`sjtu_query_assignments` 查询缓存；`sjtu_query_todos` 合并个人待办和只读 Canvas 作业。`sjtu_save_todo` 支持截止时间 `due`、单日时段 `span`、全天 `allDay` 或无时间 `null`，传已有 `id` 进行更新。`sjtu_remove_todo` 仅删除个人事项。
 - `sjtu_sync_schedule` 同步一学期本研课表，支持 `semester`、`source` 和第一教学周的 `semesterStart`。`sjtu_query_schedule` 按上海时间的 `startDate/endDate` 或 UTC `startAt/endAt` 查询缓存；缺少学期首日时请补充重同步。
 - `sjtu_link_shuiyuan_topic` 将主题全文、图片与附件导出到独立子目录。培养方案和课堂文稿也可选择已有绝对目录。指定目录写入、整帖导出、模型操作个人待办均要求 dsh 逐次审批。
-- 插件主目录 `~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite` 存放本地明文业务数据。前两者按凭据绑定隔离，更换令牌或校园 Cookie 后需重新同步。个人待办按本机用户共享。退出账号不删除缓存，彻底清理时请停止 dsh 后删除对应文件。
+- 插件主目录 `~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite` 存放本地明文业务数据。前两者按账号绑定隔离，站点 Cookie 自动续期不会改变课表缓存分区；注销后重新登录或更换 Canvas 令牌则需重新同步。个人待办按本机用户共享。退出账号不删除缓存，彻底清理时请停止 dsh 后删除对应文件。
 
 ## 可选：Dela 原生桥接模式
 
@@ -91,17 +93,14 @@ SJTU_DELA_MODE=bridge dsh web
 | 子命令 | 可用能力 | 登录方式 |
 | --- | --- | --- |
 | 无需授权 | 教务处公开通知、正文、附件名称、翻页 | 校内限定文章请连接校内网络 |
-| `login campus teaching` | 本科课表、考试、成绩分项、官方绩点、修业进度、专业培养方案和附件、课程替代、开课、教学大纲和进度 | 教学信息服务网 |
-| `login campus graduate` | 研究生课表、教学周和节次 | 研究生系统 |
+| `login campus` | 教务、本研课表、考试、成绩、GPA、修业进度、培养方案、开课、大纲、课堂视频与文稿、交大云盘 | jAccount 一次认证，后续自动续接 |
 | `login canvas` | 课程、公告、作业截止与提交状态、资料检索、页面与讨论、文件下载 | [Canvas 设置](https://oc.sjtu.edu.cn/profile/settings) 创建访问令牌 |
-| `login campus classroom` | 当前学期回放、视角、单画面 MP4 下载、按时间读文稿和批量导出 TXT | 在学校交大视频页面完成登录，等待身份验证自动完成 |
 | `login jcourse` | 课程、教师、筛选、评价趋势、个人记录、积分、关注、评价、投票 | [选课社区 API Key](https://course.sjtu.plus/api-key) |
 | `login shuiyuan` | 水源分类、搜索、主题、楼层与长帖 | 浏览器打开终端生成的 Discourse 授权链接，将加密结果粘回终端 |
 | `login shuiyuan --write` | 上述能力和回复、私信、点赞 | 重新授权 read,write；取消点赞在网页进行 |
 | `login mail` | 交大邮箱同步、搜索、正文和附件、草稿、审阅发送 | 完整 `@sjtu.edu.cn` 邮箱地址和密码，连接时验证 |
-| `login campus pan` | 个人云盘目录、下载、新建目录、分块上传 | 交大云盘；Dela 项目的目录是 `Dela/projects` |
 
-`campus` 会打开独立的可见 Chrome 窗口，支持 `SJTU_BROWSER=msedge`。需有图形桌面，直接在学校登录页完成 jAccount 和二次验证。验证通过后自动关闭窗口；四个入口共用此插件的校园 Cookie，使用哪个站点就先进入哪个站点。切换账号前请先 `logout`。`status` 只检查本地配置，授权过期时重新登录对应服务。
+`campus` 会打开独立的可见 Chrome 窗口，支持 `SJTU_BROWSER=msedge`。需有图形桌面，直接在学校登录页完成 jAccount 和二次验证。登录统一从教务网发起；即使本人课表为空，有效接口响应也视为登录成功。后续访问研究生、课堂视频时，会按需用同一会话在后台完成学校跳转并重试一次。课堂视频也可通过已绑定的 Canvas 获取官方入口，云盘走同一会话的 SSO 兑换流程。仅向各站点发送符合域、路径与有效期的 Cookie，刷新结果自动回写。学生身份、课程授权和校内网络限制仍以各站点为准。切换账号前请先 `logout campus`。`status` 只检查本地配置，授权过期时重新登录对应服务。
 
 ## 在对话里使用
 

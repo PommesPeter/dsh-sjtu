@@ -8,7 +8,7 @@ const usage = `上海交大校园服务 · dsh-sjtu
   doctor [--probe]                        检查 Dela 路径或逐个探测技能
   companion                               启动远程 Web 的本机校园登录助手
   login                                   交互选择要配置的服务
-  login campus [teaching|graduate|classroom|pan]  在独立浏览器登录
+  login campus                            一次 jAccount 登录，四个校园站点共用
   login canvas                            绑定 Canvas 令牌
   login jcourse                           绑定选课社区 API Key
   login shuiyuan [--write]                水源授权（默认只读）
@@ -36,7 +36,12 @@ async function main([action, service, option, ...rest]) {
     case 'status':
       return console.log(JSON.stringify(settings(store).status(), null, 2));
     case 'login':
-      if (option && service !== 'campus' && !(service === 'shuiyuan' && option === '--write')) fail(usage);
+      if (
+        option &&
+        !(service === 'shuiyuan' && option === '--write') &&
+        !(service === 'campus' && ['teaching', 'graduate', 'classroom', 'pan'].includes(option))
+      )
+        fail(usage);
       return login(service, option, store);
     case 'logout':
       if (!service) store.clear();

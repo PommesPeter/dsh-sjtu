@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { discourseGrant, verifyAccess } from './auth.mjs';
-import { startCampus } from './campus.mjs';
+import { startCampus, campusAccess } from './campus.mjs';
 import { createDevice } from './device.mjs';
 import mailTools, { createMailCache } from './services/mail.mjs';
-import { groups, settings, vault, fail, ServiceError } from './runtime.mjs';
+import { groups, settings, vault, serverVault, fail, ServiceError } from './runtime.mjs';
 
 export const accountPath = '/api/sjtu/accounts';
+// Read the deployment key once; tools and shells must not inherit it.
+const hostKey = process.env.SJTU_VAULT_KEY;
+if (hostKey) delete process.env.SJTU_VAULT_KEY;
 const headers = {
   'cache-control': 'private, no-store',
   'referrer-policy': 'no-referrer',
@@ -23,7 +26,8 @@ const input = z.union([
   z.strictObject({
     action: z.literal('pair'),
     service: z.literal('campus'),
-    site: z.enum(['teaching', 'graduate', 'classroom', 'pan']),
+    version: z.literal(2),
+    remembered: z.boolean(),
   }),
   z.strictObject({ action: z.enum(['poll', 'unpair']), service: z.literal('campus'), flow }),
   z.strictObject({
@@ -42,7 +46,6 @@ const input = z.union([
   z.strictObject({
     action: z.literal('start'),
     service: z.literal('campus'),
-    site: z.enum(['teaching', 'graduate', 'classroom', 'pan']),
   }),
   z.strictObject({ action: z.literal('cancel'), service: z.enum(['campus', 'shuiyuan']), flow }),
   z.strictObject({
@@ -84,8 +87,15 @@ function memoryStore() {
 
 // One private store per dsh owner deployment, shared with normal tool execution, not the chat log.
 export function accountManager(env = process.env) {
-  const storage = env.SJTU_WEB_STORE === 'memory' ? 'memory' : 'keyring';
-  const store = storage === 'memory' ? memoryStore() : vault();
+  const storage = env.SJTU_WEB_STORE || 'keyring';
+  if (!['memory', 'server', 'keyring'].includes(storage)) fail('不支持的凭据存储模式。');
+  const store =
+    storage === 'server'
+      ? serverVault(env.SJTU_VAULT_KEY ?? (env === process.env ? hostKey : undefined))
+      : storage === 'memory'
+        ? memoryStore()
+        : vault();
+  const access = campusAccess(store, env);
   const desktop = process.platform !== 'linux' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
   const pending = new Map();
   const active = new Map();
@@ -95,14 +105,14 @@ export function accountManager(env = process.env) {
     const base = settings(store, env);
     const status = () => {
       const value = base.status();
-      if (device.site) {
+      if (device.connected) {
         value.configured.campus = true;
-        value.campusSites = [device.site];
+        value.campusSites = [];
         value.campusDevice = true;
       }
       return value;
     };
-    return { ...base, status };
+    return { ...base, status, campus: access.bind(base) };
   };
   const managed = (key) => groups[key].some((field) => !!env['SJTU_' + field]);
   const status = () => {
@@ -110,7 +120,15 @@ export function accountManager(env = process.env) {
     const services = Object.fromEntries(
       Object.entries(configured).map(([key, configured]) => [key, { configured, managed: managed(key) }]),
     );
-    return { ok: true, storage, desktop, services, campusSites, deviceSite: device.site ?? null };
+    return {
+      ok: true,
+      storage,
+      desktop,
+      services,
+      campusSites,
+      deviceConnected: device.connected,
+      deviceRemembered: device.remembered,
+    };
   };
   async function release(key) {
     const state = pending.get(key);
@@ -127,7 +145,7 @@ export function accountManager(env = process.env) {
     const fields = groups[key];
     if (action === 'pair') {
       if (desktop || config().get('CAMPUS_JAR')) fail('已配置本机校园登录，请先断开。');
-      const { id } = device.open(data.site);
+      const { id } = device.open(data.remembered);
       return { ...status(), flow: id };
     }
     if (action === 'poll') return { ok: true, ...(await device.poll(data.flow, signal)) };
@@ -142,7 +160,10 @@ export function accountManager(env = process.env) {
     if (action === 'disconnect') {
       active.get(key)?.abort();
       if (key === 'mail') mailCache.clear();
-      if (key === 'campus') device.disconnect();
+      if (key === 'campus') {
+        device.disconnect();
+        access.invalidate();
+      }
       await release(key);
       if (fields.some((k) => store.read()[k]))
         store.update(Object.fromEntries(fields.map((k) => [k, undefined])));
@@ -174,9 +195,7 @@ export function accountManager(env = process.env) {
           fail('此实例没有图形桌面，请在个人电脑运行 dsh 并通过官方登录页授权。');
         await release(key);
         const grant =
-          key === 'shuiyuan'
-            ? discourseGrant(data.write)
-            : await startCampus(data.site, config().get('CAMPUS_JAR'));
+          key === 'shuiyuan' ? discourseGrant(data.write) : await startCampus(config().get('CAMPUS_JAR'));
         if (stop.aborted) {
           await grant.close?.();
           stop.throwIfAborted();
@@ -189,12 +208,12 @@ export function accountManager(env = process.env) {
           5 * 60 * 1000,
         );
         timer.unref();
-        pending.set(key, { grant, id, timer, site: data.site });
+        pending.set(key, { grant, id, timer });
         return { ...status(), flow: id, ...(grant.url && { url: grant.url.href }) };
       }
       let values;
       if (action === 'verify') {
-        if (key === 'campus') fail('请在校园登录中选择服务并重新连接。');
+        if (key === 'campus') fail('请通过校园统一登录重新验证。');
         const conf = config();
         values = Object.fromEntries(fields.map((k) => [k, conf.secret(k)]));
       } else if (data.flow) {
@@ -216,6 +235,7 @@ export function accountManager(env = process.env) {
       if (key !== 'campus') await verifyAccess(key, values, stop);
       stop.throwIfAborted();
       if (action === 'connect') {
+        if (key === 'campus') access.invalidate();
         store.update(values);
         if (key === 'mail') mailCache.clear();
       }
@@ -280,6 +300,7 @@ export function accountManager(env = process.env) {
   async function dispose() {
     for (const ctrl of active.values()) ctrl.abort();
     await Promise.all([...pending.keys()].map(release));
+    access.invalidate();
     device.disconnect();
     mailCache.clear();
     if (storage === 'memory') store.clear();

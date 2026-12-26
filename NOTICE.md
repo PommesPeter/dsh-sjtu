@@ -6,4 +6,6 @@
 
 2026-12-23：核对 [Dela 3.5.2](https://github.com/Chang-Yo/Dela/tree/74e3f38/src/sjtu) 的校园登录验证、邮箱预设与同步窗口；本版使用本机浏览器与内存中的邮件索引。
 
+2026-12-23，1.4.0：统一校园入口、按需后台 SSO、跨请求会话续期与凭据保存，参考 `campus/main/{teaching,session,cookies}.ts`、`timetable/main/graduate.ts`、`classroom/main/api.ts`、`canvas/main/api.ts` 与 `pan/main/api.ts`。
+
 宿主：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT），使用其公开 `dsh.bundle` 和工具 SDK。运行时依赖由包管理器另行安装，各自适用其原许可证。本项目不代表学校、Dela 或 DeepSeek 官方。

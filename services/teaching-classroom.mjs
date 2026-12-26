@@ -4,7 +4,7 @@ import { exportDirectory, tool } from './teaching-site.mjs';
 
 const api = 'https://v.sjtu.edu.cn/jy-application-resourcemanage';
 const headers = { Accept: 'application/json', Referer: `${api}-ui/` };
-const loginError = '请登录交大视频 v.sjtu.edu.cn，也可通过 Canvas 课程的课堂视频入口登录。';
+const loginError = '课堂视频暂时无法使用校园单点登录，请检查课程权限或重新验证 jAccount。';
 const formatError = '交大视频返回的数据格式有变，请在官网核对。';
 const id = z.int().positive();
 const remoteId = z.coerce.number().int().positive();

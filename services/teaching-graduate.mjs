@@ -39,11 +39,11 @@ async function graduateRows(io, key, code, schema) {
   const response = await io.campus(`${app}/modules/xskcb/${key}.do`, teachingPost(params, referer));
   if (!response.ok) {
     await response.body?.cancel();
-    io.fail('研究生课表请求失败，请重新登录 yjs.sjtu.edu.cn。');
+    io.fail('研究生课表请求失败，请检查校园统一登录和研究生系统权限。');
   }
   const payload = await response
     .json()
-    .catch(() => io.fail('研究生课表未返回预期数据，请重新登录 yjs.sjtu.edu.cn。'));
+    .catch(() => io.fail('研究生课表未返回预期数据，请检查校园统一登录和研究生系统权限。'));
   const rows = payload?.datas?.[key]?.rows;
   if (String(payload?.code) !== '0' || !Array.isArray(rows))
     io.fail('无法读取研究生课表，请检查登录状态及课表权限。');

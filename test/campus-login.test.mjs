@@ -57,7 +57,7 @@ test('official window: no binding until protected endpoint succeeds, empty timet
   const m = accountManager({ DISPLAY: ':1', SJTU_WEB_STORE: 'memory' });
   t.after(() => m.dispose());
   const post = (data) => submit(m.handle, { service: 'campus', ...data });
-  const started = await post({ action: 'start', site: 'teaching' });
+  const started = await post({ action: 'start' });
   assert.equal(w.entry, 'https://i.sjtu.edu.cn/jaccountlogin');
   const check = { action: 'connect', flow: started.flow };
   assert.equal((await post(check)).waiting, true);
@@ -95,7 +95,7 @@ test('cancelling an active probe cannot commit a stale login', async (t) => {
   const m = accountManager({ DISPLAY: ':1', SJTU_WEB_STORE: 'memory' });
   t.after(() => m.dispose());
   const post = (data) => submit(m.handle, { service: 'campus', ...data });
-  const { flow } = await post({ action: 'start', site: 'teaching' });
+  const { flow } = await post({ action: 'start' });
   w.location = 'https://i.sjtu.edu.cn/portal';
   const begun = Promise.withResolvers(),
     finish = Promise.withResolvers();
@@ -134,7 +134,7 @@ test('remote session transports only named operations, preserves approval failur
   });
   t.after(dispose);
   const post = (data) => submit(handler, { service: 'campus', ...data });
-  const { flow } = await post({ action: 'pair', site: 'teaching' });
+  const { flow } = await post({ action: 'pair', version: 2, remembered: true });
   assert.ok(flow);
   const ask = () => tools.get('sjtu_online_schedule').execute({ week: 5 }, { signal: signal() });
   const result = ask();
@@ -143,6 +143,17 @@ test('remote session transports only named operations, preserves approval failur
   assert.deepEqual(job.args, { week: 5 });
   await post({ action: 'reply', flow, id: job.id, result: { items: [] } });
   assert.deepEqual(await result, { items: [] });
+  for (const [name, site] of [
+    ['sjtu_graduate_schedule', 'graduate'],
+    ['sjtu_classroom_courses', 'classroom'],
+    ['sjtu_pan_list', 'pan'],
+  ]) {
+    const task = tools.get(name).execute({}, { signal: signal() });
+    const next = await post({ action: 'poll', flow });
+    assert.equal(next.job.site, site);
+    await post({ action: 'reply', flow, id: next.job.id, result: { site } });
+    assert.deepEqual(await task, { site });
+  }
   const denied = ask();
   const refusal = assert.rejects(denied, { code: 'SJTU_SERVICE' });
   const second = await post({ action: 'poll', flow });
@@ -153,16 +164,17 @@ test('remote session transports only named operations, preserves approval failur
 });
 
 test('local helper enforces read-only scope and aborts pending work', async () => {
-  assert.equal(localQuery('teaching', 'sjtu_grades', {}).name, 'sjtu_grades');
+  assert.equal(localQuery('sjtu_grades', {}).name, 'sjtu_grades');
+  assert.equal(localQuery('sjtu_graduate_schedule', {}).name, 'sjtu_graduate_schedule');
   for (const [name, args] of [
     ['sjtu_pan_upload', {}],
     ['sjtu_grades', { url: 'https://example.org' }],
-    ['sjtu_graduate_schedule', {}],
+    ['sjtu_pan_mkdir', { path: 'forbidden' }],
     ['sjtu_download_plan', {}],
   ])
-    assert.throws(() => localQuery('teaching', name, args));
+    assert.throws(() => localQuery(name, args));
   const device = createDevice();
-  device.open('teaching');
+  device.open();
   const task = device.ask('sjtu_gpa', {}, signal());
   device.disconnect();
   await assert.rejects(task, /断开/);

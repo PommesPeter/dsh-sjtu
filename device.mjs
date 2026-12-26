@@ -23,12 +23,12 @@ export function createDevice() {
     }
     for (const job of [...queue]) job.finish(null, '本机连接已断开。');
   }
-  function open(site) {
+  function open(remembered = false) {
     disconnect();
     const id = randomUUID();
     const timer = setTimeout(disconnect, 45000);
     timer.unref();
-    peer = { id, site, timer };
+    peer = { id, remembered, timer };
     return { id };
   }
   function owner(id) {
@@ -69,10 +69,10 @@ export function createDevice() {
   }
   function ask(name, args, signal) {
     signal.throwIfAborted();
-    if (!peer || siteForTool.get(name) !== peer.site) fail('请先在交大账号面板连接对应站点。');
+    if (!peer || !siteForTool.has(name)) fail('请先在交大账号面板连接校园统一登录。');
     if (queue.length) fail('有待确认的本机请求，请先处理后再试。');
     return new Promise((resolve, reject) => {
-      const request = { id: randomUUID(), name, args };
+      const request = { id: randomUUID(), name, args, site: siteForTool.get(name) };
       const abort = () => finish(null, '已取消本机查询。');
       const timeout = setTimeout(() => finish(null, '本机确认超时，请在登录助手页面允许本次查询。'), 120000);
       function finish(data, error) {
@@ -99,8 +99,11 @@ export function createDevice() {
       owner(id);
       disconnect();
     },
-    get site() {
-      return peer?.site;
+    get connected() {
+      return !!peer;
+    },
+    get remembered() {
+      return !!peer?.remembered;
     },
   };
 }

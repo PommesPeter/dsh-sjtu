@@ -1,14 +1,10 @@
 import { constants, generateKeyPairSync, privateDecrypt, randomBytes } from 'node:crypto';
 import { input, password, select } from '@inquirer/prompts';
 import { fail } from './runtime.mjs';
-import { campusSites, startCampus } from './campus.mjs';
+import { startCampus } from './campus.mjs';
 
-async function campus(target, saved) {
-  target ??= await select({
-    message: '选择要登录的校园服务',
-    choices: Object.entries(campusSites).map(([value, site]) => ({ value, name: site.name })),
-  });
-  const session = await startCampus(target, saved);
+async function campus(saved) {
+  const session = await startCampus(saved);
   try {
     console.log('请在独立窗口中完成学校认证。验证成功后自动关闭，关闭窗口可取消。');
     return await session.wait(AbortSignal.timeout(300000));
@@ -100,7 +96,7 @@ export async function login(service, option, store) {
   let fields;
   switch (service) {
     case 'campus':
-      fields = await campus(option, store.read().CAMPUS_JAR);
+      fields = await campus(store.read().CAMPUS_JAR);
       break;
     case 'canvas': {
       const token = (

@@ -14,13 +14,28 @@ export const home = join(homedir(), '.dsh-sjtu');
 const require = createRequire(import.meta.url);
 
 // Keep only a fixed-size wrapping key in the OS store: a full SSO jar can exceed its entry size.
-function keyring() {
+function keyring(account = 'vault-v1') {
   try {
     const { Entry } = require('@napi-rs/keyring');
-    return new Entry('dsh-sjtu', 'vault-v1', { linux: { store: 'secret-service' } });
+    return new Entry('dsh-sjtu', account, { linux: { store: 'secret-service' } });
   } catch {
     fail('无法打开系统钥匙串。请解锁系统密钥服务，或改用环境变量。');
   }
+}
+
+export function companionVault() {
+  return vault(join(home, 'companion'), () => keyring('companion-v1'));
+}
+
+export function serverVault(key, dir = home) {
+  if (
+    typeof key !== 'string' ||
+    !key ||
+    Buffer.from(key, 'base64').length !== 32 ||
+    Buffer.from(key, 'base64').toString('base64') !== key
+  )
+    fail('服务器模式需要独立托管的 32 字节 Base64 密钥 SJTU_VAULT_KEY。');
+  return vault(join(dir, 'web'), () => ({ getPassword: () => key, deletePassword: () => {} }));
 }
 
 export function vault(dir = home, entry = keyring) {
@@ -42,16 +57,18 @@ export function vault(dir = home, entry = keyring) {
   function read() {
     if (!existsSync(file)) return {};
     const data = readFileSync(file);
-    const decipher = createDecipheriv('aes-256-gcm', key(false), data.subarray(0, 12));
-    decipher.setAuthTag(data.subarray(12, 28));
+    const master = key(false);
     try {
+      const decipher = createDecipheriv('aes-256-gcm', master, data.subarray(0, 12));
+      decipher.setAuthTag(data.subarray(12, 28));
       return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString());
     } catch {
-      fail('凭据文件与系统钥匙串不匹配，无法读取。');
+      fail('凭据文件损坏或密钥不匹配，无法读取。');
     }
   }
   function update(fields) {
     const values = { ...read(), ...fields };
+    if (Object.hasOwn(fields, 'CAMPUS_JAR') && !fields.CAMPUS_JAR) delete values.CAMPUS_BINDING;
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key(true), iv);
     const bytes = Buffer.concat([cipher.update(JSON.stringify(values)), cipher.final()]);
@@ -87,6 +104,8 @@ export function settings(store = vault(), env = process.env) {
     account(service) {
       const value = get(groups[service][0]);
       if (!value) return null;
+      if (service === 'campus' && !env[`SJTU_${groups.campus[0]}`] && get('CAMPUS_BINDING'))
+        return get('CAMPUS_BINDING');
       // Index caches by the credential binding; changing accounts must not expose a prior user's data.
       return createHash('sha256').update(service).update(JSON.stringify(value)).digest('hex');
     },
@@ -120,7 +139,7 @@ export function settings(store = vault(), env = process.env) {
         configured,
         campusSites,
         public: ['jwc'],
-        note: '仅表示本地已配置；campusSites 标注有独立会话记录的站点，尚未验证登录有效性。',
+        note: '校园统一登录由四个站点共用，按需建立站点会话。当前状态仅反映本地配置，实际权限以学校为准。',
       };
     },
   };
@@ -139,6 +158,7 @@ export function browserJar(cookies) {
     if (c.domain.startsWith('.')) parts.push(`Domain=${host}`);
     if (c.secure) parts.push('Secure');
     if (c.httpOnly) parts.push('HttpOnly');
+    if (['Lax', 'Strict', 'None'].includes(c.sameSite)) parts.push(`SameSite=${c.sameSite}`);
     if (c.expires > 0) parts.push(`Expires=${new Date(c.expires * 1000).toUTCString()}`);
     jar.setCookieSync(parts.join('; '), `https://${host}${c.path || '/'}`);
   }
@@ -184,6 +204,16 @@ async function saveFile(directory, filename, response, signal, expectedBytes, vi
   }
 }
 
+export async function sendCampus(jar, request, url, init, save) {
+  const headers = new Headers(init.headers);
+  headers.set('Cookie', jar.getCookieStringSync(url.href));
+  const response = await request(url, { ...init, headers, redirect: 'manual' });
+  const changes = response.headers.getSetCookie();
+  for (const item of changes) jar.setCookieSync(item, url.href, { ignoreError: true });
+  if (changes.length) save?.();
+  return response;
+}
+
 export function createIO(signal, config = settings(), dir = home, transport = globalThis.fetch) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   async function request(input, init = {}) {
@@ -208,13 +238,9 @@ export function createIO(signal, config = settings(), dir = home, transport = gl
   async function campus(input, init = {}) {
     const url = new URL(input);
     if (!isCampus(url.hostname) || url.port) fail('校园登录跳转超出交大域名。');
-    jar ??= CookieJar.deserializeSync(config.secret('CAMPUS_JAR'));
-    const headers = new Headers(init.headers);
-    headers.set('Cookie', jar.getCookieStringSync(url.href));
-    const response = await request(url, { ...init, headers, redirect: 'manual' });
-    for (const item of response.headers.getSetCookie())
-      jar.setCookieSync(item, url.href, { ignoreError: true });
-    return response;
+    if (config.campus) return config.campus(url, init, request, signal);
+    jar ??= config.jar ?? CookieJar.deserializeSync(config.secret('CAMPUS_JAR'));
+    return sendCampus(jar, request, url, init);
   }
   return {
     home: dir,

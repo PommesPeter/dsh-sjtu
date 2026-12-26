@@ -17,7 +17,7 @@ const fileSchema = z.object({
   size: z.coerce.number().nullish(),
 });
 const sessionError =
-  '交大云盘登录失效，请在具有图形桌面的 dsh 实例中使用「交大账号 → 校园登录」重新连接云盘。';
+  '云盘未能使用校园单点登录，请检查云盘权限；如学校会话已过期，请重新进行校园统一登录。';
 function segments(path) {
   const parts = path.split('/');
   if (parts.some((s) => !s || s === '.' || s === '..' || /[\\\x00-\x1f]/.test(s)))

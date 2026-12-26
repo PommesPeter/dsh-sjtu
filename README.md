@@ -8,14 +8,23 @@
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-dsh plugin --profile web add ./dsh-sjtu-1.1.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.2.0.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
 
 已启动的 Web 需要重启，并使用正常开放插件工具的会话。第一次可直接问 **“查一下交大教务处最新的学生通知，列出日期、标题和原文链接。”** 此查询不要求账号，部分文章仅限校内 IP。`dsh web --dump-config` 中应能找到 `id: sjtu`。宿主模型配置沿用 dsh。
 
-在另一个本机终端运行交互式配置，选择一个需要的服务。每次可追加一项，插件下次调用时读取新配置：
+## 可视化账号管理
+
+在 **设置 → 交大账号** 打开面板，也可以在当前 Web 会话中单独发送 `/sjtu login`，或点击 `/sjtu status` 结果上方的「交大账号」。这些入口无需模型 API Key。选择服务，按指引连接、重新验证、更换或断开。凭据仅通过 dsh 所有者可用的同源请求提交到运行插件的服务器，表单内容不写入对话或模型工具参数。请仅在自己控制的实例上使用，本机以外须使用 HTTPS。在同一个 dsh 实例内，所有工作区共用相同绑定。
+
+- Canvas、jCourse、邮箱（IMAP）和水源授权均先在线验证再保存；校验失败保留原绑定。水源默认只读，发起后 5 分钟内在面板粘贴官方授权页的密文。断开仅清除当前绑定；撤销令牌请前往相应网站。环境变量托管的服务只能在部署端更换。
+- `campus` 通过运行 dsh 的电脑上独立打开的 Chrome / Edge 完成官方 jAccount 登录，面板不接收校园密码或 Cookie。无图形桌面的沙箱会标明此限制。需要教务网等服务时请在个人电脑启动 dsh。
+- 默认使用系统钥匙串。无 Secret Service 的服务器可以设置 `SJTU_WEB_STORE=memory` 后启动 `dsh web`：面板绑定只在插件进程中生效，重启、卸载或重新加载插件即失效。CLI 是单独进程，不共享这些临时绑定；在这种环境中请通过面板登录，并用 `/sjtu status` 查看状态。邮件发送仍须使用有发信凭据的本地 CLI。注销或重启不会清理已下载的数据与会话历史。
+- Dela 桥接模式通过 Dela 桌面客户端管理账号。
+
+在有系统钥匙串的电脑上，也可使用原有 CLI：
 
 ```sh
 dsh plugin --profile web exec dsh-sjtu login
@@ -26,6 +35,7 @@ dsh plugin --profile web exec dsh-sjtu login
 在默认独立模式下，下面的命令由 dsh 人工命令系统直接处理，不向模型发送请求。每行单独发送：
 
 ```text
+/sjtu login
 /sjtu status
 /sjtu news
 /sjtu add 整理课程笔记
@@ -93,7 +103,7 @@ dsh plugin --profile web exec dsh-sjtu send <草稿编号>
 ## 数据与权限
 
 - 仅在可信的个人 dsh 环境启用。账号按操作系统用户共享，工具结果（包括所查邮件、成绩、文稿等）会进入 dsh 会话，并可能发送给当前模型提供商。勿向他人开放有权调用这些工具的实例。
-- 登录信息经 AES-256-GCM 加密后存储在 `~/.dsh-sjtu/accounts.bin`，密钥存系统钥匙串（macOS Keychain、Windows Credential Manager、Linux Secret Service）。默认独立模式不读取 Dela 或个人浏览器的凭据文件。不要将令牌、Cookie 或密码发给模型。Linux 桌面请确保 Secret Service 已解锁。
+- 系统钥匙串模式下，登录信息经 AES-256-GCM 加密后存储在 `~/.dsh-sjtu/accounts.bin`，密钥存系统钥匙串（macOS Keychain、Windows Credential Manager、Linux Secret Service）。默认独立模式不读取 Dela 或个人浏览器的凭据文件。不要将令牌、Cookie 或密码发给模型。Linux 桌面请确保 Secret Service 已解锁。
 - 无钥匙串环境可由宿主进程的秘密管理器注入 `SJTU_CANVAS_TOKEN`、`SJTU_JCOURSE_KEY`、`SJTU_MAIL_USER` + `SJTU_MAIL_PASSWORD`、`SJTU_SHUIYUAN_KEY` + `SJTU_SHUIYUAN_CLIENT_ID` 或 `SJTU_CAMPUS_JAR`（tough-cookie 序列化 JSON）。环境变量优先，按服务使用；它们可能被子进程继承。默认推荐钥匙串。
 - 本地下载和草稿为普通文件，保存在 `~/.dsh-sjtu/downloads` 和 `drafts`，请自行清理。普通下载单文件限 512 MiB，课堂视频限 4 GiB，邮件发送附件合计限 70 MiB。同名下载需要先移动原文件。云盘按文件操作，未实现 Dela 桌面端的自动项目同步；视频按文件下载，不内嵌播放器。
 - `logout [服务名]` 清除相应本机保存的凭据，省略服务名则全部清除。单独撤销站点授权、清理已注入环境变量和下载文件。卸载请运行 `dsh plugin --profile web remove dsh-sjtu` 并重启。

@@ -4,7 +4,7 @@ import { doctor } from './services/dela.mjs';
 const help = `上海交大 · 直接在输入框执行，不消耗模型额度
 /sjtu news  查看教务处最近 10 条通知
 /sjtu news 关键词  筛选本页通知
-/sjtu status  查看绑定状态
+/sjtu login  打开交大账号管理面板\n/sjtu status  查看绑定状态
 /sjtu doctor  探测 Dela 八个技能的启动情况
 /sjtu add 标题  新建个人待办
 /sjtu todos  查询待办与已同步作业
@@ -16,7 +16,7 @@ export function campusCommand(tools, makeIO) {
     name: 'sjtu',
     definitionId: 'dsh-sjtu:campus',
     description: '上海交大 · 教务通知、待办和诊断（无需模型）',
-    input: { hint: 'news | status | doctor | add | todos | remove' },
+    input: { hint: 'login | status | news | doctor | add | todos | remove' },
     recordInput: false,
     async handler({ rawInput, signal }) {
       const [action, ...args] = rawInput.trim().split(/\s+/);
@@ -26,6 +26,10 @@ export function campusCommand(tools, makeIO) {
       try {
         let text;
         switch (action) {
+          case 'login':
+          case 'accounts':
+            text = '打开交大账号管理';
+            break;
           case 'news': {
             const { items } = await run('jwc_notices', { query: input });
             text =

@@ -26,7 +26,7 @@ import { exportSource } from './canvas-export.mjs';
 // 每个账号独立保存课程目录、分课资料索引和待办快照。网络请求在事务外完成。
 function cache(io, write, work) {
   const owner = io.account('canvas');
-  if (!owner) io.fail('尚未配置 Canvas，请在本机执行 dsh-sjtu login canvas。');
+  if (!owner) io.fail('尚未配置 Canvas，请在「设置 → 交大账号」或 /sjtu login 中授权。');
   const path = join(io.home, 'canvas.sqlite');
   if (!write && !existsSync(path)) return work(() => null);
   const db = new DatabaseSync(path, { readOnly: !write, timeout: 5000 });

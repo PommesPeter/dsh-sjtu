@@ -17,7 +17,7 @@ const fileSchema = z.object({
   size: z.coerce.number().nullish(),
 });
 const sessionError =
-  '交大云盘登录失效，请在本机运行 dsh plugin --profile web exec dsh-sjtu login campus pan。';
+  '交大云盘登录失效，请在具有图形桌面的 dsh 实例中使用「交大账号 → 校园登录」重新连接云盘。';
 function segments(path) {
   const parts = path.split('/');
   if (parts.some((s) => !s || s === '.' || s === '..' || /[\\\x00-\x1f]/.test(s)))

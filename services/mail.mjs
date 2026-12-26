@@ -53,6 +53,11 @@ async function imap(io, action) {
   }
 }
 
+export function verifyMail(io) {
+  // Authentication completes during connect; no folder or message needs to be opened.
+  return imap(io, () => true);
+}
+
 function inFolder({ folder = 'INBOX', uidValidity }, io, action) {
   if (!folder || folder.length > 1024 || /\p{Cc}/u.test(folder)) io.fail('请使用邮箱文件夹列表中的 path。');
   return imap(io, async (client) => {

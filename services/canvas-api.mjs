@@ -36,7 +36,7 @@ async function request(io, url, redirect = 'error') {
 }
 
 export const authError =
-  'Canvas 令牌已失效或无权访问，请在本机重新执行 dsh-sjtu login canvas 或检查 SJTU_CANVAS_TOKEN。';
+  'Canvas 令牌已失效或无权访问，请通过 /sjtu login 重新授权或检查 SJTU_CANVAS_TOKEN。';
 
 function checkResponse(response, io) {
   if (response.status === 401) io.fail(authError);

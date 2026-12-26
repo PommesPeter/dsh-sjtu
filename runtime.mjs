@@ -95,7 +95,7 @@ export function settings(store = vault(), env = process.env) {
       return (
         get(name) ||
         fail(
-          `尚未配置 ${service}，请在本机运行 dsh plugin --profile web exec dsh-sjtu login ${service}，不要将凭据粘贴到对话中。`,
+          `尚未配置 ${service}。请在 dsh Web 的「设置 → 交大账号」或 /sjtu login 面板中授权。请勿把凭据粘贴到对话中。`,
         )
       );
     },

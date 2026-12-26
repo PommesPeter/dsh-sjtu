@@ -1,13 +1,39 @@
 // The Web hero hides command-only history. Present the command receipt locally even before the first chat turn.
 window.__ModuleLoader__.load({
   id: 'dsh-sjtu',
-  factory: () => ({
+  factory: (require) => ({
     apply(ctx) {
       let dialog;
       function close() {
         dialog?.remove();
         dialog = undefined;
       }
+      const source = new URL('./api/sjtu/accounts', document.baseURI).href;
+      const frameProps = { src: source, title: '交大账号管理', referrerPolicy: 'no-referrer' };
+      ctx.inject(['slots'], (scope) => {
+        scope.slots.inject('settings.section', () =>
+          scope.slots.register(
+            {
+              name: 'settings.section',
+              id: 'sjtu-accounts',
+              order: 12,
+              label: () => '交大账号',
+            },
+            () =>
+              require('react').createElement('iframe', {
+                ...frameProps,
+                style: {
+                  display: 'block',
+                  border: 'none',
+                  width: '100%',
+                  height: 'min(720px,75dvh)',
+                  minHeight: '460px',
+                  borderRadius: 12,
+                },
+              }),
+          ),
+        );
+      });
       ctx.effect(() => close, 'sjtu: result panel');
       ctx.on('command/executed', (_session, name, result) => {
         if (name !== 'sjtu' || !result.text) return;
@@ -34,6 +60,16 @@ window.__ModuleLoader__.load({
         exit.onclick = () => panel.close();
         header.append(badge, title, exit);
         panel.append(header);
+        function showAccounts() {
+          panel.setAttribute('aria-label', '交大账号管理');
+          panel.style.width = 'min(996px,97vw)';
+          panel.style.maxHeight = '95dvh';
+          header.style.padding = '9px 16px';
+          title.textContent = '校园服务';
+          const frame = Object.assign(document.createElement('iframe'), frameProps);
+          frame.style.cssText = 'display:block;width:100%;height:min(714px,calc(94dvh - 58px));border:0';
+          panel.replaceChildren(header, frame);
+        }
         const body = document.createElement('div');
         body.style.cssText =
           'padding:18px 22px 24px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;';
@@ -51,6 +87,21 @@ window.__ModuleLoader__.load({
           } else body.append(text);
         }
         panel.append(body);
+        if (result.text === '打开交大账号管理') showAccounts();
+        else {
+          const accounts = document.createElement('button');
+          accounts.type = 'button';
+          accounts.textContent = '交大账号';
+          accounts.style.cssText =
+            'margin-left:auto;cursor:pointer;background:transparent;color:inherit;border:1px solid #8993a55c;border-radius:8px;padding:5px 12px;';
+          exit.style.marginLeft = '0';
+          header.insertBefore(accounts, exit);
+          accounts.onclick = () => {
+            accounts.remove();
+            exit.style.marginLeft = 'auto';
+            showAccounts();
+          };
+        }
         panel.onclose = () => {
           panel.remove();
           if (dialog === panel) dialog = undefined;

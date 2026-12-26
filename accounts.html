@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>账号管理 · 上海交通大学校园服务</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f3f4f7; --surface: #fff; --soft: #f7f8fa; --line: #e4e6eb;
+      --text: #20232c; --muted: #606775; --edge: #ccd0d8;
+      --red: #a72038; --tint: #fff2f3; --rose: #edbcc4;
+      --green: #127154; --mint: #e8f7f0; --focus: #226ac6;
+      --blue: #4063af; --teal: #087b82; --gold: #a15a16; --violet: #6853ad;
+      font: 14px/1.6 system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #141519; --surface: #202126; --soft: #26282f; --line: #383b44;
+        --text: #f2f3f6; --muted: #b4b8c4; --edge: #545965;
+        --red: #ff98a6; --tint: #40262f; --rose: #834351;
+        --green: #75dbb9; --mint: #1c3a33; --focus: #8cc0ff;
+        --blue: #96b9ff; --teal: #6fd9df; --gold: #ffc27d; --violet: #c0aaff;
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body, h1, h2, h3, p { margin: 0; }
+    body { background: var(--page); color: var(--text); padding: clamp(16px, 8vh, 96px) 20px; }
+    button, input, select { font: inherit; color: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    button, a, label[for], select { cursor: pointer; }
+    button, a, .line, .brand, .badge, .check { display: inline-flex; align-items: center; gap: 8px; }
+    button {
+      background: var(--surface); border: 1px solid var(--edge); border-radius: 9px;
+      padding: 8px 15px; min-height: 40px; justify-content: center; font-weight: 550;
+    }
+    button:hover { background: var(--soft); border-color: var(--muted); }
+    button:disabled { cursor: wait; opacity: .62; }
+    button.primary { background: #a62036; border-color: #a62036; color: white; padding-inline: 19px; }
+    button.primary:hover { background: #89172a; border-color: #89172a; }
+    button.danger { border-color: var(--rose); color: var(--red); }
+    button.danger:hover { background: var(--tint); }
+    a { font-weight: 550; color: var(--red); text-decoration: none; gap: 4px; }
+    a:hover { text-decoration: underline; text-underline-offset: 4px; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    svg { display: block; flex: none; }
+    .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .app {
+      max-width: 980px; margin: auto; background: var(--surface); border: 1px solid var(--line);
+      border-radius: 20px; box-shadow: 0 16px 50px #17233c0d, 0 2px 5px #17233c06; overflow: hidden;
+    }
+    .embedded body { padding: 0; }
+    .embedded .app { border: 0; border-radius: 0; box-shadow: none; max-width: none; min-height: 100dvh; display: flex; flex-direction: column; }
+    .embedded #back { display: none; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; position: relative;
+      padding: 21px 32px; border-bottom: 1px solid var(--line); isolation: isolate;
+      background: linear-gradient(108deg, var(--tint), var(--surface) 62%);
+    }
+    .gate { position: absolute; z-index: -1; bottom: 0; width: 355px; height: auto; color: var(--red); opacity: .19; left: 48%; transform: translateX(-50%); }
+    .brand { color: var(--red); font-size: 12px; font-weight: 600; letter-spacing: .1em; gap: 10px; }
+    .brand strong { font: bold 16px/1 Georgia, serif; border-right: 1px solid var(--rose); padding-right: 10px; }
+    h1, h2 { font-weight: 680; line-height: 1.3; }
+    h1 { font-size: 26px; margin-top: 5px; letter-spacing: .03em; }
+    h2 { font-size: 23px; }
+    h3, label, .label { font-size: 14px; font-weight: 620; }
+    .tools, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .tools { gap: 18px; font-size: 13px; }
+    .tools a { color: var(--muted); }
+    .tools button { padding: 7px 13px; min-height: 36px; border-color: var(--line); }
+    .tools svg, a svg.icon { width: 16px; height: 16px; }
+    .layout { display: grid; grid-template-columns: 29% minmax(0,1fr); flex: 1; min-height: 444px; }
+    nav { padding: 26px 18px; background: var(--soft); border-right: 1px solid var(--line); }
+    .nav-title { display: flex; justify-content: space-between; align-items: center; margin: 0 7px 15px; font-size: 13px; font-weight: 600; }
+    #count { color: var(--muted); font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
+    #services { display: grid; gap: 6px; }
+    .service { width: 100%; background: none; justify-content: flex-start; border-color: transparent; padding: 12px; gap: 11px; border-radius: 12px; }
+    .service:hover { background: var(--surface); border-color: var(--line); }
+    .service[aria-pressed=true] { background: var(--surface); border-color: var(--rose); box-shadow: 0 2px 6px #7e1a2509; color: var(--red); }
+    .service .tile { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); }
+    .tile .icon { width: 21px; height: 21px; }
+    [data-service=canvas] .tile { color: var(--red); }
+    [data-service=jcourse] .tile { color: var(--blue); }
+    [data-service=shuiyuan] .tile { color: var(--teal); }
+    [data-service=mail] .tile { color: var(--gold); }
+    [data-service=campus] .tile { color: var(--violet); }
+    .state, .badge { font-size: 12px; color: var(--muted); font-weight: 450; white-space: nowrap; }
+    .state { margin-left: auto; }
+    .state.on, .badge.on { color: var(--green); }
+    .badge { padding: 3px 9px; border-radius: 20px; background: var(--soft); gap: 6px; }
+    .badge::before { content: ''; background: currentColor; width: 6px; height: 6px; border-radius: 50%; }
+    .badge.on, #notice:not(:empty) { background: var(--mint); color: var(--green); }
+    main { padding: 30px clamp(24px,4.4vw,48px); min-width: 0; overflow-wrap: anywhere; }
+    .line { gap: 12px; flex-wrap: wrap; }
+    p { color: var(--muted); font-size: 13px; line-height: 1.75; }
+    .lead { margin-top: 7px; font-size: 14px; }
+    #detail { border-top: 1px solid var(--line); margin-top: 21px; padding-top: 23px; }
+    #detail > * + * { margin-top: 18px; }
+    #detail p + p, #detail h3 + p { margin-top: 6px; }
+    .step { display: grid; grid-template-columns: 23px 1fr; column-gap: 10px; align-items: start; }
+    .number { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tint); color: var(--red); font-weight: 650; font-size: 12px; }
+    .step a { margin-top: 8px; }
+    .field { display: grid; gap: 8px; }
+    input:not([type=checkbox]), select {
+      display: block; min-width: 0; width: 100%; min-height: 44px; padding: 9px 13px; background: var(--surface);
+      border: 1px solid var(--edge); border-radius: 9px; font-size: 15px;
+    }
+    input::placeholder { color: var(--muted); font-size: 14px; }
+    input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: #a62036; }
+    .check { font-weight: 500; }
+    .hint { background: var(--soft); border-radius: 10px; padding: 13px 16px; }
+    #detail .actions { margin-top: 22px; }
+    #notice:not(:empty), #error:not(:empty) { padding: 10px 14px; margin-top: 18px; border-radius: 9px; font-size: 13px; }
+    #error:not(:empty) { background: var(--tint); color: var(--red); }
+    #notice.pending:not(:empty) { background: var(--soft); color: var(--muted); }
+    footer { border-top: 1px solid var(--line); display: flex; gap: 12px; padding: 17px 30px; align-items: flex-start; }
+    footer .icon { color: var(--muted); margin-top: 2px; width: 20px; height: 20px; }
+    footer strong { font-weight: 600; color: var(--text); margin-right: 10px; }
+    footer p { font-size: 12px; }
+    footer p:first-child { font-size: 13px; }
+    @media (max-width: 850px) {
+      .layout { grid-template-columns: 225px minmax(0,1fr); }
+      nav { padding-inline: 12px; }
+      .service { padding-inline: 8px; gap: 7px; }
+      .gate { width: 260px; left: 46%; }
+      main { padding-inline: 24px; }
+    }
+    @media (max-width: 670px) {
+      body { padding: 0; }
+      .app { border: 0; border-radius: 0; box-shadow: none; min-height: 100dvh; }
+      header { padding: 16px 18px; }
+      .brand { font-size: 11px; gap: 6px; }
+      .brand strong { font-size: 14px; padding-right: 6px; }
+      .gate { display: none; }
+      h1 { font-size: 22px; margin-top: 3px; }
+      h2 { font-size: 20px; }
+      .tools { gap: 10px; }
+      .tools button { padding: 9px; }
+      .tools button span { display: none; }
+      .layout { display: block; min-height: 0; }
+      nav { padding: 14px 16px 16px; border-right: none; border-bottom: 1px solid var(--line); }
+      .nav-title { margin: 0 0 9px; }
+      #services { grid-template-columns: repeat(6,minmax(0,1fr)); }
+      .service { grid-column: span 2; font-size: 13px; justify-content: center; border: 1px solid var(--line); padding: 8px 1px; gap: 5px; border-radius: 8px; }
+      .service:nth-child(n+4) { grid-column: span 3; }
+      .service .tile { width: 17px; height: 17px; background: none; }
+      .tile .icon { width: 17px; height: 17px; }
+      .state { font-size: 0; margin: 0; display: none; }
+      .state.on { display: block; background: currentColor; height: 6px; width: 6px; border-radius: 50%; }
+      .service[aria-pressed=true] { background: var(--tint); }
+      main { padding: 20px 18px; }
+      #detail { margin-top: 14px; padding-top: 16px; }
+      input:not([type=checkbox]), select { font-size: 16px; }
+      footer { padding: 14px 18px; gap: 8px; }
+      footer p + p { margin-top: 4px; }
+    }
+    @media (max-width: 345px) { .service .tile { display: none; } .tools { gap: 5px; } }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="canvas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 5.5v.8m0 11.4v.8M5.5 12h.8m11.4 0h.8M7.4 7.4l.6.6m8 8 .6.6m0-9.2L16 8m-8 8-.6.6"/></symbol>
+      <symbol id="jcourse" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M5.5 9l3 .4m7 0 3-.4"/></symbol>
+      <symbol id="shuiyuan" viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 1 4 6.5L3 21l1.2-4.5Q3 15 3 13Z"/><path d="M6.5 12q2.7-4 5.5 0t5.5 0"/></symbol>
+      <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 9 6 9-6"/></symbol>
+      <symbol id="campus" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5v1H2zm3 4v5m5-5v5m4-5v5m5-5v5M2 21h20M4 19h16"/></symbol>
+      <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20.5 10a8.8 8.8 0 0 0-16.7-2m-.3 6a8.8 8.8 0 0 0 16.7 2"/></symbol>
+      <symbol id="out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></symbol>
+      <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2q4 3 9 3v6q0 7-9 11-9-4-9-11V5q5 0 9-3Z"/><path d="m8.5 12 2.5 2.5 5-5"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7m-7-7h18"/></symbol>
+    </defs>
+  </svg>
+  <div class="app">
+    <header>
+      <svg class="gate" aria-hidden="true" viewBox="0 0 390 106" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.2">
+        <g id="wing">
+          <path d="M8 101h142m-125 0V77h43m-49 0v-4h52m-39 7v18m8-18v18m8-18v18m8-18v18M24 95h43M24 81h43"/>
+          <path d="M61 101v-5h4V55h-3v-4h-3v-3l12-5 5-6 5 6 12 5v3h-3v4h-3v41h4v5M61 48h32m-31 4h28M65 56h22M65 92h22m-17-2V60h12v30z"/>
+          <path d="M87 70h53V56H87M87 60h53M87 65h53M91 96V81a21 21 0 0 1 42 0v15m-37 5V81a16 16 0 1 1 32 0v20M87 96h9m32 0h12M96 85h32m-26 0v16m7-16v16m7-16v16m7-16v16"/>
+          <path d="M129 101v-5h4V35h-4v-4h-3v-4l13-6 7-9 7 9 13 6v4h-3v4h-4v61h4v5M126 27h40m-37 4h34m-30 5h26m-26 54h26m-26 6h26m-20-55h14v44h-14z"/>
+        </g>
+        <use href="#wing" transform="translate(390 0) scale(-1 1)"/>
+        <path d="M159 24h72m-72 6h72m-72 16h72m-72 5h72m-65-27 12-7 7 1 10-8 10 8 7-1 12 7M159 101V82a36 36 0 0 1 72 0v19m-66 0V82a30 30 0 0 1 60 0v19M165 82h60m-54 0v19m8-19v19m8-19v19m8-19v19m8-19v19m8-19v19m8-19v19M128 101h134m-243 3h352"/>
+        <text x="195" y="41" font-size="8" letter-spacing="2" text-anchor="middle" fill="currentColor" stroke="none">上海交通大学</text>
+      </svg>
+      <div><div class="brand"><strong>SJTU</strong>上海交通大学</div><h1>账号管理</h1></div>
+      <div class="tools">
+        <a id="back" href="/"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>返回 dsh</a>
+        <button id="refresh" type="button" aria-label="刷新状态"><svg class="icon" aria-hidden="true"><use href="#refresh-icon"/></svg><span>刷新状态</span></button>
+      </div>
+    </header>
+    <div class="layout">
+      <nav aria-label="校园服务">
+        <div class="nav-title">校园服务<span id="count"></span></div>
+        <div id="services"></div>
+      </nav>
+      <main>
+        <div class="line"><h2 id="title" tabindex="-1">读取账号状态</h2><span id="badge" class="badge" hidden></span></div>
+        <p class="lead" id="lead"></p>
+        <div id="detail" hidden></div>
+        <div id="notice" role="status"></div>
+        <div id="error" role="alert"></div>
+        <noscript>请启用 JavaScript 后重新打开账号管理。</noscript>
+      </main>
+    </div>
+    <footer>
+      <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
+      <div>
+        <p id="storage" hidden><strong id="storage-title"></strong><span id="storage-info"></span></p>
+        <p>凭据会提交给当前 dsh 服务器。请仅在可信的个人实例中连接，勿将凭据发到对话中。</p>
+      </div>
+    </footer>
+  </div>
+  <script>
+    'use strict';
+    if (window.self !== window.top) document.documentElement.classList.add('embedded');
+    const $ = id => document.getElementById(id);
+    const catalog = {
+      canvas: { name: 'Canvas', description: '查看课程公告，跟踪作业截止时间与提交状态，检索课程资料。' },
+      jcourse: { name: 'jCourse', description: '搜索课程和教师，查看选课社区的评价、积分与个人修读记录。' },
+      shuiyuan: { name: '水源社区', description: '搜索主题，阅读帖子与回复。按需授权回复、私信和点赞。' },
+      mail: { name: '交大邮箱', description: '搜索邮件、阅读正文、下载附件，或准备待审阅的邮件草稿。' },
+      campus: { name: '校园统一登录', description: '通过 jAccount 访问教务系统、研究生系统、课堂视频和交大云盘。' },
+    };
+    const sites = { teaching: '教学信息服务网', graduate: '研究生系统', classroom: '课堂视频', pan: '交大云盘' };
+    let state, grant, busy = false, selected = 'canvas', mode = 'view';
+    const detail = $('detail');
+
+    function node(tag, text, className) {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      if (className) el.className = className;
+      return el;
+    }
+    function icon(name) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      const use = document.createElementNS(ns, 'use');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.classList.add('icon');
+      use.setAttribute('href', '#' + name);
+      svg.append(use);
+      return svg;
+    }
+    function button(action, text, className = '') {
+      const el = node('button', text, className);
+      el.type = 'button';
+      el.dataset.action = action;
+      return el;
+    }
+    function link(label, url) {
+      const a = node('a', label);
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.append(icon('out'));
+      return a;
+    }
+    function step(n, heading, description, action) {
+      const row = node('div', '', 'step');
+      const body = node('div');
+      body.append(node('h3', heading), node('p', description));
+      if (action) body.append(action);
+      row.append(node('span', n, 'number'), body);
+      detail.append(row);
+    }
+    function field(id, label, placeholder, type = 'password') {
+      const box = node('div', '', 'field');
+      const caption = node('label', label);
+      caption.htmlFor = id;
+      if (id === 'token') {
+        const number = node('span', '2', 'number');
+        number.setAttribute('aria-hidden', 'true');
+        caption.prepend(number);
+        caption.classList.add('line');
+      }
+      const input = node('input');
+      input.id = id;
+      input.type = type;
+      input.required = true;
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.autocapitalize = 'none';
+      input.placeholder = placeholder;
+      input.oninput = () => input.setCustomValidity('');
+      box.append(caption, input);
+      detail.append(box);
+    }
+    function actions(...items) {
+      const row = node('div', '', 'actions');
+      row.append(...items);
+      detail.append(row);
+    }
+    function renderList() {
+      $('services').replaceChildren();
+      let count = 0;
+      for (const [key, item] of Object.entries(catalog)) {
+        const { configured, managed } = state.services[key];
+        if (configured) count++;
+        const status = managed ? '已托管' : configured ? '已连接' : '未连接';
+        const tab = node('button', '', 'service');
+        tab.type = 'button';
+        tab.dataset.service = key;
+        tab.setAttribute('aria-label', item.name + '，' + status);
+        tab.setAttribute('aria-pressed', String(key === selected));
+        tab.setAttribute('aria-controls', 'detail');
+        const tile = node('span', '', 'tile');
+        tile.append(icon(key));
+        tab.append(tile, node('span', item.name), node('span', status, configured ? 'state on' : 'state'));
+        tab.onclick = () => selectService(key);
+        $('services').append(tab);
+      }
+      $('count').textContent = `已连接 ${count} / ${Object.keys(catalog).length}`;
+      const memory = state.storage === 'memory';
+      $('storage').hidden = false;
+      $('storage-title').textContent = memory ? '仅存于进程内存' : '本机加密存储';
+      $('storage-info').textContent = memory ? '凭据仅保留在 dsh 进程中，重启后清空。此页不在浏览器中保存凭据。' : '凭据加密保存在运行 dsh 的电脑上，密钥由系统钥匙串保管。';
+    }
+    function renderEditor() {
+      if (selected === 'canvas' || selected === 'jcourse') {
+        if (selected === 'canvas') {
+          step(1, '创建访问令牌', '在个人设置的「已批准的集成」中生成新令牌，复制后回到此页。',
+            link('打开 Canvas 设置', 'https://oc.sjtu.edu.cn/profile/settings'));
+          field('token', '访问令牌', '粘贴 Canvas 访问令牌');
+        } else {
+          step(1, '获取 API Key', '登录选课社区，在 API Key 页面生成并复制密钥。',
+            link('打开 jCourse 密钥页', 'https://course.sjtu.plus/api-key'));
+          field('token', 'API Key', '粘贴 jCourse API Key');
+        }
+      } else if (selected === 'mail') {
+        field('user', '交大邮箱地址', '完整的 @sjtu.edu.cn 地址', 'email');
+        field('password', '邮箱 IMAP 密码', '输入邮箱 IMAP 密码');
+        detail.append(node('p', '当前 dsh 服务器会收到邮箱地址和密码，并通过 IMAP 连接交大邮箱进行验证。', 'hint'));
+      } else if (selected === 'shuiyuan') {
+        if (grant) {
+          step(1, grant.write ? '授权读取和写入' : '授权只读访问', '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。', link('前往水源授权', grant.url));
+          field('payload', '授权密文', '粘贴本次水源授权返回的密文');
+        } else {
+          const check = node('input');
+          check.type = 'checkbox';
+          check.id = 'write';
+          const caption = node('label', '', 'check');
+          caption.htmlFor = check.id;
+          caption.append(check, '允许写入（回复、私信和点赞）');
+          detail.append(node('h3', '选择授权范围'), caption,
+            node('p', '默认只读。生成链接后，前往水源确认授权，再将授权密文粘贴回本页。', 'hint'));
+        }
+      } else if (grant) {
+        step(1, '在独立浏览器中登录' + sites[grant.site], '请在 5 分钟内，在运行 dsh 的电脑上完成学校登录和二次验证。');
+        step(2, '保留登录后的页面', grant.site === 'classroom' ? '进入 Canvas 课程的「课堂视频」，看到回放列表后回到这里确认保存。' : '看到自己的目标站点页面后，回到这里确认保存本次校园会话。');
+      } else {
+        const label = node('label', '登录站点');
+        label.htmlFor = 'site';
+        const select = node('select');
+        select.id = 'site';
+        for (const [key, name] of Object.entries(sites)) select.add(new Option(name, key));
+        const row = node('div', '', 'field');
+        row.append(label, select);
+        detail.append(row, node('p', '将在运行 dsh 的电脑上打开独立浏览器。请在学校登录页完成验证，再返回这里保存会话。各站点共用同一账号，切换账号前请先断开连接。', 'hint'));
+      }
+      const start = !grant && (selected === 'shuiyuan' || selected === 'campus');
+      const label = start ? (selected === 'campus' ? '打开登录窗口' : '生成授权链接') : selected === 'campus' ? '已完成登录，保存会话' : '验证并连接';
+      const buttons = [button(start ? 'start' : 'connect', label, 'primary')];
+      if (mode === 'edit' || grant) buttons.push(button('cancel', grant ? '取消授权' : '取消'));
+      actions(...buttons);
+    }
+    function render() {
+      renderList();
+      const { configured, managed } = state.services[selected];
+      const { name, description } = catalog[selected];
+      const campus = selected === 'campus';
+      $('title').textContent = name;
+      $('lead').textContent = description;
+      $('badge').hidden = false;
+      $('badge').classList.toggle('on', configured);
+      $('badge').textContent = managed ? '环境变量托管' : configured ? '已连接' : '未连接';
+      detail.replaceChildren();
+      detail.hidden = false;
+      $('refresh').disabled = !!grant;
+      if (mode === 'disconnect') {
+        detail.append(node('h3', `确认断开${name}的连接？`), node('p', campus
+          ? '这将移除所有校园站点共用的登录会话。已缓存的数据和已下载的文件会保留。'
+          : '这将移除 dsh 保存的凭据。已缓存的数据和已下载的文件会保留。'));
+        actions(button('cancel', '取消'), button('disconnect', '确认断开', 'primary'));
+        return;
+      }
+      if (campus && configured) {
+        const names = state.campusSites.filter(key => Object.hasOwn(sites, key)).map(key => sites[key]);
+        if (names.length) detail.append(node('p', '已登录站点：' + names.join('、')));
+      }
+      if (managed) {
+        detail.append(node('p', '此服务由运行 dsh 的环境变量托管。如需更换或移除凭据，请在该环境中修改配置。', 'hint'));
+        if (!campus && configured) actions(button('verify', '验证连接', 'primary'));
+        return;
+      }
+      if (campus && !state.desktop) {
+        detail.append(node('h3', '需要图形桌面'), node('p', '当前沙箱无法打开独立浏览器。请在个人电脑上安装插件并启动 dsh，在那台电脑的账号管理面板中完成校园统一登录。', 'hint'));
+        if (configured) actions(button('remove', '断开连接', 'danger'));
+        return;
+      }
+      if (configured && mode === 'view') {
+        detail.append(node('p', campus ? '可继续为同一账号登录其他校园站点。切换账号前请先断开连接。' : '已保存此服务的凭据。验证连接可以检查授权是否仍然有效。', 'hint'));
+        const buttons = campus ? [button('edit', '登录其他站点', 'primary')] : [button('verify', '验证连接', 'primary'), button('edit', '更换授权')];
+        actions(...buttons, button('remove', '断开连接', 'danger'));
+        return;
+      }
+      renderEditor();
+    }
+
+    function post(body, keepalive = false) {
+      return fetch('/api/sjtu/accounts', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', keepalive,
+        headers: { 'Content-Type': 'application/json', 'X-SJTU-Panel': '1' }, body: JSON.stringify(body),
+      });
+    }
+    function clearMessages() {
+      $('notice').textContent = '';
+      $('error').textContent = '';
+    }
+    function clearInputs() {
+      for (const field of detail.querySelectorAll('input:not([type=checkbox])')) field.value = '';
+    }
+    function reset() {
+      grant = undefined;
+      mode = 'view';
+    }
+    async function request(body, next) {
+      if (busy) return;
+      busy = true;
+      clearMessages();
+      clearInputs();
+      $('notice').classList.add('pending');
+      $('notice').textContent = body.action === 'status' ? '正在读取账号状态…' : '正在处理，请稍候…';
+      const controls = document.querySelectorAll('button:enabled, input:enabled, select:enabled');
+      for (const control of controls) control.disabled = true;
+      try {
+        const response = await post(body);
+        const result = await response.json();
+        if (!response.ok || result.ok !== true) {
+          $('error').textContent = result.message || '操作未完成，请重试。';
+          return;
+        }
+        if (body.action === 'start') {
+          if (!result.flow) throw new Error();
+          if (selected === 'shuiyuan') {
+            const url = new URL(result.url);
+            if (url.origin !== 'https://shuiyuan.sjtu.edu.cn' || url.username || url.password || url.pathname !== '/user-api-key/new') throw new Error();
+          }
+          grant = { flow: result.flow, url: result.url, site: body.site, write: body.write };
+        } else {
+          reset();
+        }
+        if (next) selected = next;
+        state = result;
+        render();
+        const messages = { connect: '已连接。', verify: '连接验证通过。', disconnect: '已断开连接。', cancel: '已取消授权。' };
+        $('notice').textContent = next ? '' : result.message || messages[body.action] || '';
+        if (body.action !== 'status') $('title').focus({ preventScroll: true });
+      } catch {
+        $('error').textContent = '无法读取服务器响应。请检查 dsh 登录状态和网络连接，然后重试。';
+      } finally {
+        if ($('error').textContent) {
+          $('notice').textContent = '';
+          if (body.action === 'cancel') {
+            // An expired or superseded grant must not block navigation.
+            reset();
+            if (next) selected = next;
+            render();
+          }
+          if (!state) $('title').textContent = '无法读取账号状态';
+          $('error').scrollIntoView({ block: 'nearest' });
+        }
+        $('notice').classList.remove('pending');
+        for (const control of controls) control.disabled = false;
+        $('refresh').disabled = !!grant;
+        busy = false;
+      }
+    }
+    function selectService(key) {
+      if (busy || key === selected) return;
+      if (grant) return request({ action: 'cancel', service: selected, flow: grant.flow }, key);
+      clearMessages();
+      reset();
+      selected = key;
+      render();
+      document.querySelector(`[data-service="${key}"]`).focus({ preventScroll: true });
+    }
+    function readField(id) {
+      const input = $(id);
+      const value = id === 'password' ? input.value : input.value.trim();
+      if (!value) input.setCustomValidity('请填写此项。');
+      else if (id === 'user' && !/^[a-z0-9_+%.-]+@sjtu\.edu\.cn$/i.test(value)) input.setCustomValidity('请输入完整的 @sjtu.edu.cn 邮箱地址。');
+      else if (id === 'token' && /\s/.test(value)) input.setCustomValidity('请仅粘贴完整的令牌或密钥。');
+      return input.reportValidity() ? value : '';
+    }
+    detail.addEventListener('click', event => {
+      const action = event.target.closest('button')?.dataset.action;
+      if (!action || busy) return;
+      clearMessages();
+      if (action === 'edit' || action === 'remove' || (action === 'cancel' && !grant)) {
+        mode = action === 'edit' ? 'edit' : action === 'remove' ? 'disconnect' : 'view';
+        render();
+        detail.querySelector('input, select, button')?.focus({ preventScroll: true });
+        return;
+      }
+      const body = { action, service: selected };
+      if (grant) body.flow = grant.flow;
+      if (action === 'start') {
+        if (selected === 'campus') body.site = $('site').value;
+        else body.write = $('write').checked;
+      } else if (action === 'connect') {
+        if (selected === 'mail') {
+          body.user = readField('user');
+          if (!body.user) return;
+          body.password = readField('password');
+          if (!body.password) return;
+        } else if (selected !== 'campus') {
+          const key = selected === 'shuiyuan' ? 'payload' : 'token';
+          body[key] = readField(key);
+          if (!body[key]) return;
+        }
+      }
+      request(body);
+    });
+    $('refresh').onclick = () => request({ action: 'status' });
+    window.addEventListener('pagehide', () => {
+      clearInputs();
+      if (grant && !busy) post({ action: 'cancel', service: selected, flow: grant.flow }, true).catch(() => {});
+    });
+    window.addEventListener('pageshow', event => { if (event.persisted) request({ action: 'status' }); });
+    request({ action: 'status' });
+  </script>
+</body>
+</html>

@@ -1,11 +1,10 @@
 import { ServiceError } from './runtime.mjs';
-import { doctor } from './services/dela.mjs';
 
 const help = `上海交大 · 直接在输入框执行，不消耗模型额度
 /sjtu news  查看教务处最近 10 条通知
 /sjtu news 关键词  筛选本页通知
-/sjtu login  打开交大账号管理面板\n/sjtu status  查看绑定状态
-/sjtu doctor  探测 Dela 八个技能的启动情况
+/sjtu login  打开交大账号管理面板
+/sjtu status  查看绑定状态
 /sjtu add 标题  新建个人待办
 /sjtu todos  查询待办与已同步作业
 /sjtu remove 编号  删除指定个人待办（完整 UUID）`;
@@ -15,8 +14,8 @@ export function campusCommand(tools, makeIO) {
   return {
     name: 'sjtu',
     definitionId: 'dsh-sjtu:campus',
-    description: '上海交大 · 教务通知、待办和诊断（无需模型）',
-    input: { hint: 'login | status | news | doctor | add | todos | remove' },
+    description: '上海交大 · 教务通知和待办（无需模型）',
+    input: { hint: 'login | status | news | add | todos | remove' },
     recordInput: false,
     async handler({ rawInput, signal }) {
       const [action, ...args] = rawInput.trim().split(/\s+/);
@@ -46,17 +45,6 @@ export function campusCommand(tools, makeIO) {
               ),
               s.note,
             ].join('\n');
-            break;
-          }
-          case 'doctor': {
-            const d = await doctor({ probe: true }, signal);
-            text =
-              `Dela 技能启动 ${d.started}/8 · 命令 ${d.available}/62\n` +
-              d.skills
-                .map((s) => `${s.domain}：${s.started ? `${s.available}/${s.expected}` : s.reason}`)
-                .join('\n') +
-              '\n' +
-              d.note;
             break;
           }
           case 'todos': {

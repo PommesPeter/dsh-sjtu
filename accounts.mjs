@@ -222,11 +222,6 @@ export function accountManager(env = process.env) {
   }
   async function handle(request) {
     const error = (message, status) => Response.json({ ok: false, message }, { status, headers });
-    if (env.SJTU_DELA_MODE === 'bridge')
-      return new Response('Dela 桥接模式：请在 Dela 桌面客户端管理授权。', {
-        status: 409,
-        headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' },
-      });
     if (request.method === 'GET') {
       const page = readFileSync(new URL('./accounts.html', import.meta.url), 'utf8');
       const nonce = randomUUID();

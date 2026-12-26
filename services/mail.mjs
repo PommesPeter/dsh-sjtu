@@ -76,17 +76,19 @@ function withAccountSignal(io, state) {
   return { ...io, signal: io.signal ? AbortSignal.any([signal, io.signal]) : signal };
 }
 
-async function openFolder(client, folder, state) {
+async function openFolder(client, folder, state, refs) {
   // Each request owns its connection. EXAMINE never updates read flags.
   const previous = state?.folders.get(folder);
   try {
     const box = await client.mailboxOpen(folder, { readOnly: true });
     const uidValidity = Number(box.uidValidity);
     if (!Number.isSafeInteger(uidValidity) || uidValidity <= 0) throw new Error('Missing UIDVALIDITY');
+    refs?.invalidate((row) => row.message?.folder === folder && row.message.uidValidity !== uidValidity);
     if (previous && previous.uidValidity !== uidValidity && state.folders.get(folder) === previous)
       state.folders.delete(folder);
     return { box, uidValidity };
   } catch (error) {
+    if (error.mailboxMissing) refs?.invalidate((row) => row.message?.folder === folder);
     if (error.mailboxMissing && previous && state.folders.get(folder) === previous)
       state.folders.delete(folder);
     throw error;
@@ -98,7 +100,7 @@ function inFolder(args, io, action) {
   const state = accountState(io);
   const cached = state?.folders.get(folder);
   return imap(withAccountSignal(io, state), async (client) => {
-    const { uidValidity } = await openFolder(client, folder, state);
+    const { uidValidity } = await openFolder(client, folder, state, io.refs);
     const expected = args.uidValidity ?? (args.uid ? cached?.uidValidity : undefined);
     if (expected !== undefined && expected !== uidValidity) io.fail('文件夹的 UID 已失效，请重新搜索。');
     const result = await action(client, cached?.uidValidity === uidValidity ? cached : undefined);
@@ -163,8 +165,8 @@ function summary(row, attachments = parts(row.bodyStructure).attachments) {
   };
 }
 
-async function syncFolder(client, folder, state, signal, previewBudgetMs = 10_000) {
-  const { box, uidValidity } = await openFolder(client, folder, state);
+async function syncFolder(client, folder, state, signal, previewBudgetMs = 10_000, refs) {
+  const { box, uidValidity } = await openFolder(client, folder, state, refs);
   signal.throwIfAborted();
   const previous = state.folders.get(folder);
   const sameValidity = previous?.uidValidity === uidValidity;
@@ -184,6 +186,7 @@ async function syncFolder(client, folder, state, signal, previewBudgetMs = 10_00
     const { attachments, body, isHtml } = parts(row.bodyStructure);
     const item = {
       ...summary(row, attachments),
+      attachmentIndex: attachments,
       arrivalDay: arrivalDay(row.internalDate ?? row.envelope?.date),
       snippet: sameValidity ? (previous?.items.get(row.uid)?.snippet ?? null) : null,
     };
@@ -245,13 +248,14 @@ async function sync(args, io) {
             .map((item) => item.path),
         );
         for (const path of state.folders.keys()) if (!current.has(path)) state.folders.delete(path);
+        io.refs?.invalidate((row) => row.message && !current.has(row.message.folder));
         paths = [...current];
       }
       const folders = [];
       const failedFolders = [];
       for (const folder of paths) {
         try {
-          folders.push(await syncFolder(client, folder, state, request.signal, io.mailPreviewBudgetMs));
+          folders.push(await syncFolder(client, folder, state, request.signal, io.mailPreviewBudgetMs, io.refs));
         } catch {
           request.signal.throwIfAborted();
           const previous = state.folders.get(folder);
@@ -320,6 +324,8 @@ function withMessage(args, io, action) {
     const row = await client.fetchOne(uid, fields, { uid: true });
     if (!row) {
       cached?.items.delete(uid);
+      const folder = folderPath(args, io);
+      io.refs?.invalidate((r) => r.message?.folder === folder && r.message.uid === uid);
       io.fail('邮件已移动或不存在，请重新搜索。');
     }
     return action(client, row, parts(row.bodyStructure), cached?.items.get(uid));
@@ -343,7 +349,7 @@ function htmlText(html) {
     .trim();
 }
 
-async function read(args, io) {
+export async function readMessage(args, io, full = false) {
   const { offset = 0, limit = 6000 } = args;
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20000) {
     io.fail('正文 offset 须为非负整数，limit 须为 1–20000 的整数。');
@@ -361,9 +367,12 @@ async function read(args, io) {
       // Count Unicode code points so a page boundary never splits an emoji.
       const plain = isHtml ? htmlText(text) : text;
       if (cached) cached.snippet = snippet(plain);
-      const chars = Array.from(plain);
-      bodyText = chars.slice(offset, offset + limit).join('');
-      if (offset + limit < chars.length) nextOffset = offset + limit;
+      if (full) bodyText = plain;
+      else {
+        const chars = Array.from(plain);
+        bodyText = chars.slice(offset, offset + limit).join('');
+        if (offset + limit < chars.length) nextOffset = offset + limit;
+      }
     }
     return {
       ...summary(row, attachments),
@@ -378,7 +387,7 @@ async function read(args, io) {
   });
 }
 
-async function attachment(args, io) {
+export async function attachment(args, io) {
   if (!/^\d+(?:\.\d+)*$/.test(args.part)) io.fail('请使用邮件读取结果中的附件 part。');
   return withMessage(args, io, async (client, row, { attachments }) => {
     const file = attachments.find((item) => item.part === args.part);
@@ -435,7 +444,7 @@ export default [
       offset: { type: 'number', description: '跳过正文字符数，默认 0，可传上页 nextOffset' },
       limit: { type: 'number', description: '本页最多返回 1–20000 个正文字符，默认 6000' },
     },
-    run: read,
+    run: (args, io) => readMessage(args, io),
   },
   {
     name: 'sjtu_mail_attachment',

@@ -70,13 +70,40 @@ Attachments and Pan uploads must be regular files in the plugin’s download dir
 
 **Long transcripts.** Use `nextOffset` to finish the current time range, then `nextStartSeconds` to move to the next one. Use `download_classroom_transcripts` to export complete transcripts from the same class.
 
+## File references
+
+Ask “Find the project requirements in Canvas and email, then compare the deadlines.” The agent can reuse a result’s `ref` to read or export it.
+
+| Operation | Usage |
+| --- | --- |
+| `search_resources` | Search indexed Canvas titles, mail subjects and attachment names, recently listed Pan files and downloads registered by this plugin. Filter with `source` or `filesOnly: true`. |
+| `read_resource` | Read Canvas pages, assignments, discussions, email bodies or files. Look for nested refs under `files` or `attachments`. |
+| `read_document` | Pass a file ref with `isFile: true` for local extraction of PDF, DOCX, PPTX and UTF-8 text. |
+| `export_resource` | Approve each export of an original file, Canvas Markdown or plain-text email to an existing absolute directory. Existing files are never overwritten. |
+
+Search runs offline and covers only available indexes. Use `canvas_materials`, `mail_search`, `mail_read` or `pan_list` to get fresh references. The mail index covers the latest 300 UID range per folder. Pan folders are not crawled recursively. Local input must be a plugin-issued download reference. Arbitrary paths are rejected.
+
+```js
+// Use the selected result’s complete ref, including type, id and key.
+sjtu({ op: "search_resources", args: { query: "project", filesOnly: true } })
+sjtu({ op: "read_document", args: { ref, limit: 6000 } })
+// Continue when nextOffset is present.
+sjtu({ op: "read_document", args: { ref, offset: nextOffset } })
+```
+
+References are bound to the current account and plugin process. Up to 4096 are kept. List again after restarting, reconnecting or receiving an invalid reference error. Legacy `link_canvas_source` still accepts the Canvas index’s `ref.id`. External module links are not files.
+
+**Continuation and privacy.** Up to eight parsed results are reused for five minutes. Starting at offset zero fetches the source again. Limits are 32 MiB and two million characters per document, with up to 1000 PDF pages or slides. Only text is extracted. There is no OCR or external document upload. The model may receive extracted text.
+
+**Draft attachments.** Pass file refs in `mail_draft`’s `attachmentRefs` to save separate copies in the downloads directory. Choose either this field or `attachments`. The limit is 30 files and 70 MiB in total. Mail bodies and web pages cannot be attached directly. Drafts and copies remain on disk. Sending still requires your personal confirmation at the terminal.
+
 ## Configuration and local data
 
 Set environment variables in the process that starts DSH. The defaults require no additional configuration file.
 
 | Variable | Purpose |
 | --- | --- |
-| `SJTU_TOOL_MODE` | Defaults to `compact`. Use `flat` to register all 85 operations as individual tools. |
+| `SJTU_TOOL_MODE` | Defaults to `compact`. Use `flat` to register all 89 operations as individual tools. |
 | `SJTU_LOCALE` | Follows the DSH language by default. Override with `zh` or `en`. |
 | `SJTU_BROWSER` | Automatically detects a sign-in browser. Set a channel such as `chrome` or `msedge`. |
 | `SJTU_WEB_STORE` | Credential backend. Defaults to `keyring`. Other options are `memory` and `server`. |
@@ -109,11 +136,13 @@ Disconnecting a service leaves these files in place. The mail index, classroom c
 
 **The panel is still waiting after sign-in.** Finish any second-factor challenge and keep the window open until it returns to `i.sjtu.edu.cn`. If it takes more than five minutes, cancel and sign in again.
 
+**A course is missing or the list is empty.** `classroom_courses` lists only courses for the term marked as current by SJTU Video. If no term is marked, the plugin matches today’s date in Shanghai against each term’s start and end dates, inclusive. It returns an empty list if no term matches and reports an error if several match.
+
 **A course has no recordings.** Check your access on [SJTU Video](https://v.sjtu.edu.cn/). With Canvas connected, the plugin can use it to renew the classroom session. Switching or disconnecting Canvas clears the linked session.
 
 ## Development
 
-The default mode registers one `sjtu` tool and supplies instructions through nine domain skills. These examples show tool calls for an agent. In chat, use natural language or `/sjtu` commands.
+The default mode registers one `sjtu` tool and supplies instructions through ten domain skills. These examples show tool calls for an agent. In chat, use natural language or `/sjtu` commands.
 
 ```js
 sjtu({ op: "help", args: { domain: "canvas" } })
@@ -127,6 +156,7 @@ sjtu({ op: "query_assignments", args: { completed: false, limit: 10 } })
 | `sjtu-academics` | Grades, GPA, rankings, degree progress and programs |
 | `sjtu-classroom` | Recordings and transcripts |
 | `sjtu-pan` | Pan directories and file transfers |
+| `sjtu-resources` | Cross-service search, reading and export |
 | `sjtu-canvas` | Courses, assignments, announcements and materials |
 | `sjtu-jcourse` | Official course offerings, syllabi and jCourse reviews |
 | `sjtu-shuiyuan` | Shuiyuan topics and interactions |

@@ -10,4 +10,8 @@
 
 1.6.0：参考 [Dela 的校园登录实现](https://github.com/Chang-Yo/Dela/blob/74e3f38/src/sjtu/campus/main/teaching.ts)，由本机 dsh 插件直接管理可见浏览器窗口、验证教务网回跳并保存会话。
 
+课堂视频的学期选择、查询时间范围和逐条学期校验参考了 [Dela PR #446](https://github.com/Chang-Yo/Dela/pull/446) 中的 `src/sjtu/classroom/main/api.ts`。
+
+文件与正文引用的区分及续读行为参考 [Dela PR #456](https://github.com/Chang-Yo/Dela/pull/456)。本插件使用 unpdf、yauzl 和 saxes 在本机提取文档文字。
+
 宿主：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT），使用其公开 `dsh.bundle` 和工具 SDK。运行时依赖由包管理器另行安装，各自适用其原许可证。本项目不代表学校、Dela 或 DeepSeek 官方。

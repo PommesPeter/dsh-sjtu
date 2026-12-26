@@ -1,6 +1,7 @@
 import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools';
 import { HarnessError } from '@deepseek-ai/dsh-error';
 import canvas, { cachedAssignments, cachedAssignmentsState } from './services/canvas.mjs';
+import resources, { exposeResources } from './services/resources.mjs';
 import todo from './services/todo.mjs';
 import { campusCommand } from './commands.mjs';
 import community, { changes as communityChanges } from './services/community.mjs';
@@ -32,6 +33,7 @@ const status = {
 };
 
 const APPROVAL_OPS = new Set([
+  'sjtu_export_resource',
   'sjtu_save_todo',
   'sjtu_remove_todo',
   'sjtu_link_shuiyuan_topic',
@@ -48,7 +50,17 @@ function toolkit(signal, accounts, configOverride) {
   return io;
 }
 
-function approvalServices(entry) {
+function approvalServices(entry, args) {
+  if (entry.domain === 'resources' || args.attachmentRefs) {
+    const services = new Set(args.attachmentRefs ? ['mail'] : []);
+    for (const ref of args.attachmentRefs ?? [args.ref]) {
+      if (ref?.type === 'canvas') services.add('canvas');
+      else if (ref?.type === 'mail' || ref?.type === 'attachment') services.add('mail');
+      else if (ref?.type === 'pan') services.add('campus');
+      else return ['mail', 'campus', 'canvas'];
+    }
+    return [...services];
+  }
   if (entry.domain === 'todo' || entry.domain === 'system') return [];
   if (entry.domain === 'jcourse') return entry.op.startsWith('jcourse_') ? ['jcourse'] : ['campus'];
   if (entry.domain === 'shuiyuan') return ['shuiyuan'];
@@ -173,7 +185,7 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
   validateOperationArgs(entry, opArgs, lang);
   const frozenArgs = structuredClone(opArgs);
   const needsApproval = entry.approval || frozenArgs.directory !== undefined;
-  let executionConfig;
+  let binding;
   let uploadSnapshot;
   if (needsApproval) {
     const approval = ctx.get('approval');
@@ -183,7 +195,7 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
         'APPROVAL_UNAVAILABLE',
       );
     }
-    const services = approvalServices(entry);
+    const services = approvalServices(entry, frozenArgs);
     let snapshot = null;
     if (services.length > 0) {
       try {
@@ -206,15 +218,15 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
       }
     }
     const desc = operationDescription(entry, lang);
-    const binding = formatApprovalBinding(snapshot, en);
+    const bindingText = formatApprovalBinding(snapshot, en);
     const decision = await approval.request({
       agent,
       toolName: entry.legacyName,
       callId,
       signal,
       reason: en
-        ? `Approve SJTU operation ${entry.legacyName}? ${desc}${binding}\n${JSON.stringify(frozenArgs, null, 2)}`
-        : `确认执行交大操作 ${entry.legacyName}？${desc}${binding}\n${JSON.stringify(frozenArgs, null, 2)}`,
+        ? `Approve SJTU operation ${entry.legacyName}? ${desc}${bindingText}\n${JSON.stringify(frozenArgs, null, 2)}`
+        : `确认执行交大操作 ${entry.legacyName}？${desc}${bindingText}\n${JSON.stringify(frozenArgs, null, 2)}`,
     });
     signal.throwIfAborted();
     if (decision !== 'allowed-once') {
@@ -254,15 +266,30 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
         );
       }
     }
-    if (snapshot) executionConfig = snapshot.config;
+    binding = snapshot;
   }
   try {
-    const io = toolkit(signal, accounts, executionConfig);
+    // Resolve and consume refs against the same credential generation, even across CLI logouts.
+    const usesRefs = entry.domain === 'resources' || frozenArgs.attachmentRefs ||
+      ['canvas_materials', 'search_canvas_sources', 'canvas_read', 'canvas_assignments',
+       'canvas_announcements', 'canvas_download', 'pan_list', 'pan_download', 'mail_read',
+       'mail_search', 'mail_sync', 'mail_attachment', 'download_plan', 'download_classroom_transcripts'].includes(entry.op);
+    if (!binding && usesRefs) {
+      binding = accounts.captureApproval(approvalServices(entry, frozenArgs));
+    }
+    const io = toolkit(signal, accounts, binding?.config);
+    io.refs = accounts.resources.bind(io, binding?.services);
+    io.checkBinding = () => {
+      signal.throwIfAborted();
+      if (binding && !accounts.verifyApproval(binding)) io.fail('账号绑定已变更，请重新查询资料。');
+    };
     if (uploadSnapshot?.exists) io.uploadSnapshot = uploadSnapshot;
     const result = await entry.spec.run(structuredClone(frozenArgs), io);
     signal.throwIfAborted();
+    if (usesRefs) io.checkBinding();
+    const output = await exposeResources(entry.op, frozenArgs, result, io);
     // JSON transport drops optional undefined fields before dsh's lossless output check.
-    return JSON.parse(JSON.stringify(result));
+    return JSON.parse(JSON.stringify(output));
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof ServiceError) throw new CampusError(error.message, 'SJTU_SERVICE');
@@ -418,8 +445,8 @@ function registerCompact(ctx, catalog, accounts, getLang) {
     defineTool({
       name: 'sjtu',
       description: en
-        ? 'Unified entry for SJTU campus services (timetable, grades, Canvas, classroom recordings, offerings/syllabi, jCourse, Shuiyuan, mail, Pan, todos). Pass op="help" for status, domain guidelines, signatures, or full schemas; load the matching sjtu-<domain> skill first when available. Multiple read-only calls can run in parallel.'
-        : '上海交通大学校园服务统一入口（课表、成绩、Canvas、课堂视频、开课大纲、jCourse、水源、邮箱、云盘、待办）。传 op="help" 查状态、域约定、操作签名或完整 Schema；先通过 sjtu-<域> 技能或 help 获取参数后再执行。多个只读操作可并行调用。',
+        ? 'Unified entry for SJTU campus services (timetable, grades, Canvas, files, classroom recordings, offerings/syllabi, jCourse, Shuiyuan, mail, Pan, todos). Pass op="help" for status, domain guidelines, signatures, or full schemas; load the matching sjtu-<domain> skill first when available. Multiple read-only calls can run in parallel.'
+        : '上海交通大学校园服务统一入口（课表、成绩、Canvas、资料、课堂视频、开课大纲、jCourse、水源、邮箱、云盘、待办）。传 op="help" 查状态、域约定、操作签名或完整 Schema；先通过 sjtu-<域> 技能或 help 获取参数后再执行。多个只读操作可并行调用。',
       parameters: {
         op: {
           type: 'string',
@@ -516,7 +543,7 @@ export function apply(ctx) {
     });
   });
 
-  const local = [status, ...canvas, ...teaching, ...community, ...mail, ...pan, ...todo];
+  const local = [status, ...resources, ...canvas, ...teaching, ...community, ...mail, ...pan, ...todo];
   const rawEntries = [
     ...local.map((spec) => ({ spec, approval: APPROVAL_OPS.has(spec.name) })),
     ...[...communityChanges, ...panChanges].map((spec) => ({ spec, approval: true })),

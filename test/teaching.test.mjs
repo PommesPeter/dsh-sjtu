@@ -252,7 +252,17 @@ test('graduate schedule decodes masked weeks, merges adjacent periods only and d
 });
 
 const identity = { code: '0', result: { user: { userName: 'private' } } };
-const current = [{ id: 10, currentTerm: true }, { id: 11 }];
+const spring = {
+  id: 9,
+  acteBeginDate: Date.parse('2026-02-23T00:00:00+08:00'),
+  acteEndDate: Date.parse('2026-06-30T00:00:00+08:00'),
+};
+const fall = {
+  id: 10,
+  acteBeginDate: Date.parse('2026-09-14T00:00:00+08:00'),
+  acteEndDate: Date.parse('2027-01-31T00:00:00+08:00'),
+};
+const current = [{ ...fall, currentTerm: true }, { id: 11 }];
 const classroom = { acteId: 10, teclId: 3, subjCode: 'CS', subjName: '测试/课程' };
 const recording = { id: 11, courBeginTime: '2026-09-15 08:00', courEndTime: '08:45', letiNumber: 1 };
 const videoPage = (records, pageCount = 1) => ({ ok: true, data: { records, pageCount } });
@@ -288,6 +298,149 @@ test('classroom discovery merges only current-term sections across pages and kee
   assert.equal(calls[3].url.searchParams.get('page.pageIndex'), '2');
   assert.equal(calls[3].url.searchParams.get('acteId'), '10');
   assert.equal(calls[4].url.hostname, 'v.sjtu.edu.cn');
+});
+
+test('classroom checks both sources before deduplication and sends Shanghai date bounds on every page', async () => {
+  const { run, calls } = fixture(
+    identity,
+    { result: current },
+    videoPage([classroom, { ...classroom, acteId: 9, teclId: 7 }], 2),
+    videoPage([{ ...classroom, acteId: 11, subjName: '另一学期同一编号' }], 2),
+    videoPage([{ ...classroom, acteId: '10', teclId: 4 }, { ...classroom, acteId: 11, teclId: 8 }]),
+  );
+  const result = await run('classroom_courses');
+  assert.deepEqual(
+    result.items.map((c) => [c.id, c.name]),
+    [[3, classroom.subjName], [4, classroom.subjName]],
+  );
+  for (const call of calls.slice(2, 4)) {
+    assert.equal(call.url.searchParams.get('acteId'), '10');
+    assert.equal(call.url.searchParams.get('courBeginTime'), '2026-09-14 00:00:00');
+    assert.equal(call.url.searchParams.get('courEndTime'), '2027-01-31 23:59:59');
+  }
+});
+
+test('an explicit classroom term takes precedence over dates and incomplete history', async (t) => {
+  t.mock.method(Date, 'now', () => spring.acteBeginDate);
+  const terms = [spring, { ...fall, currentTerm: true }, { id: 8 }];
+  const { run, calls } = fixture(identity, terms, videoPage([classroom]), emptyPage);
+  assert.equal((await run('classroom_courses')).total, 1);
+  assert.equal(calls[2].url.searchParams.get('acteId'), '10');
+});
+
+test('classroom falls back to the date range, including both boundary days, and expires the cache at term rollover', async (t) => {
+  let now = Date.parse('2026-09-14T00:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const autumn = { ...fall, id: '10' };
+  let terms;
+  const queries = [];
+  const io = {
+    signal: new AbortController().signal,
+    classroomCache: createClassroomCache(),
+    fail: (message) => { throw new Error(message); },
+    async campus(url) {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/authority/me')) return Response.json(identity);
+      if (pathname.endsWith('/termYear')) return Response.json({ data: terms });
+      if (pathname.endsWith('/myself/curriculum')) {
+        queries.push(searchParams);
+        return Response.json(videoPage([classroom, { ...classroom, acteId: 9, teclId: 7 }]));
+      }
+      assert.ok(pathname.endsWith('/group_subject_vod_list/t-1'));
+      return Response.json(videoPage([{ ...classroom, acteId: 9, teclId: 5 }]));
+    },
+  };
+  const list = () => tools.find((item) => item.name === 'sjtu_classroom_courses').run({}, io);
+  for (const order of [[autumn, spring], [spring, autumn]]) {
+    io.classroomCache.clear();
+    terms = order;
+    const result = await list();
+    assert.deepEqual(result.items.map((item) => item.id), [3]);
+    assert.equal(queries.at(-1).get('acteId'), '10');
+    assert.equal(queries.at(-1).get('courBeginTime'), '2026-09-14 00:00:00');
+    assert.equal(queries.at(-1).get('courEndTime'), '2027-01-31 23:59:59');
+  }
+  now = Date.parse('2027-01-31T23:59:59.999+08:00');
+  assert.equal((await list()).total, 1);
+  now++;
+  assert.deepEqual(await list(), { items: [], total: 0, nextOffset: null });
+  assert.equal(queries.length, 3);
+});
+
+test('a request still running at Shanghai midnight cannot supply the new term or overwrite its cache', async (t) => {
+  let now = Date.parse('2027-01-31T23:59:59.999+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const nextTerm = { id: 11, acteBeginDate: now + 1, acteEndDate: now + 86_400_000 };
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const queries = [];
+  const io = {
+    classroomCache: createClassroomCache(),
+    fail(message) { throw new Error(message); },
+    async campus(url) {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/authority/me')) return Response.json(identity);
+      if (pathname.endsWith('/termYear')) return Response.json([fall, nextTerm]);
+      if (pathname.endsWith('/group_subject_vod_list/t-1')) return Response.json(emptyPage);
+      assert.ok(pathname.endsWith('/myself/curriculum'));
+      const acteId = Number(searchParams.get('acteId'));
+      queries.push(acteId);
+      if (acteId === fall.id) {
+        started.resolve();
+        await release.promise;
+      }
+      return Response.json(videoPage([{ ...classroom, acteId, teclId: acteId + 100 }]));
+    },
+  };
+  const list = () => tools.find((item) => item.name === 'sjtu_classroom_courses').run({}, io);
+  const before = list();
+  await started.promise;
+  now++;
+  const after = list();
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  release.resolve();
+  assert.equal((await before).items[0].id, 110);
+  assert.equal((await after).items[0].id, 111);
+  assert.equal((await list()).items[0].id, 111);
+  assert.deepEqual(queries, [10, 11]);
+});
+
+test('classroom avoids guessing in breaks or when multiple terms match', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-08-01T12:00:00+08:00'));
+  for (const terms of [[], [spring, fall]]) {
+    const { run, calls } = fixture(identity, terms);
+    assert.deepEqual(await run('classroom_courses'), { items: [], total: 0, nextOffset: null });
+    assert.equal(calls.length, 2);
+  }
+  for (const terms of [
+    [{ ...spring, currentTerm: true }, { ...fall, currentTerm: true }],
+    [{ ...spring, acteEndDate: fall.acteEndDate }, { ...fall, acteBeginDate: spring.acteBeginDate }],
+    [{ id: 10, currentTerm: true }],
+    [{ ...fall, currentTerm: true, id: true }],
+    [{ ...fall, currentTerm: true, acteBeginDate: null }],
+    [{ ...fall, currentTerm: true, acteEndDate: Number.MAX_SAFE_INTEGER }],
+    [{ ...fall, acteEndDate: spring.acteEndDate }],
+  ]) {
+    const { run, calls } = fixture(identity, terms);
+    await assert.rejects(run('classroom_courses'), /学期|格式/);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test('classroom rejects unidentifiable term rows and excludes prior-term courses from transcript exports', async () => {
+  for (const acteId of [undefined, null, true, 'invalid']) {
+    for (const input of ['timetable', 'on-demand']) {
+      const bad = videoPage([{ ...classroom, acteId }]);
+      const { run } = fixture(identity, current, ...(input === 'timetable' ? [bad, emptyPage] : [emptyPage, bad]));
+      await assert.rejects(run('classroom_courses'), /学期|格式/);
+    }
+  }
+  const { run, calls, files } = fixture(identity, current, videoPage([{ ...classroom, acteId: 9 }]), emptyPage);
+  await assert.rejects(run('download_classroom_transcripts', { courseId: 3, videoIds: '11' }), /本学期/);
+  assert.equal(calls.length, 4);
+  assert.equal(files.length, 0);
 });
 
 test('recordings distinguish empty data, missing permissions and failed sessions', async () => {

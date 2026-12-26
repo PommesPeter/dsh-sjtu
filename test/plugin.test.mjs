@@ -111,7 +111,7 @@ function registry({ approval, mode, localePreference, envLocale } = {}) {
 
 const exec = { agent: {}, callId: 'plugin-check', signal: new AbortController().signal };
 
-test('compact mode registers only 1 tool (sjtu), 9 bundled skills and 1 systemPrompt section', async () => {
+test('compact mode registers only 1 tool (sjtu), 10 bundled skills and 1 systemPrompt section', async () => {
   const compact = registry({ localePreference: 'zh' });
   assert.deepEqual([...compact.tools.keys()], ['sjtu']);
   assert.equal(compact.providers.length, 1);
@@ -121,7 +121,7 @@ test('compact mode registers only 1 tool (sjtu), 9 bundled skills and 1 systemPr
   assert(compact.sections[0].text().includes('上海交通大学校园服务'));
 
   const skills = await compact.providers[0].list({ signal: exec.signal });
-  assert.equal(skills.length, 9);
+  assert.equal(skills.length, 10);
   for (const s of skills) {
     assert.match(s.name, /^sjtu-[a-z0-9]+$/);
     assert.equal(s.provider, 'dsh-sjtu');
@@ -131,7 +131,7 @@ test('compact mode registers only 1 tool (sjtu), 9 bundled skills and 1 systemPr
   }
 
   const flat = registry({ mode: 'flat', localePreference: 'zh' });
-  assert.equal(flat.tools.size, 85);
+  assert.equal(flat.tools.size, 89);
   assert(!flat.tools.has('sjtu_dela_doctor'));
   const compactBytes = Buffer.byteLength(
     JSON.stringify(
@@ -208,7 +208,7 @@ test('sjtu op=help discovers every domain, op schema, query match and skill cont
   const { tools, providers } = registry({ localePreference: 'zh' });
   const sjtu = tools.get('sjtu');
   const overview = await sjtu.execute({ op: 'help' }, exec);
-  assert.equal(overview.domains.length, 9);
+  assert.equal(overview.domains.length, 10);
   assert(overview.system.some((e) => e.op === 'status'));
   assert(!overview.system.some((e) => e.op === 'dela_doctor'));
 
@@ -900,7 +900,7 @@ test('cross-manager serverVault reconnect invalidates approval, prompt omits key
   assert.equal(panOut.trim(), 'OK');
 });
 
-test('all 85 operations localize parameter descriptions across en -> zh -> en and expose jCourse Zod help constraints', async () => {
+test('all 89 operations localize parameter descriptions across en -> zh -> en and expose jCourse Zod help constraints', async () => {
   const cjk = /[\u4e00-\u9fff]/;
   const collectDescriptions = (node, out = []) => {
     if (!node || typeof node !== 'object') return out;
@@ -997,13 +997,13 @@ test('all 85 operations localize parameter descriptions across en -> zh -> en an
           }
         }
       }
-      assert.equal(count, 85);
-      assert.equal(totalDescs, 242);
+      assert.equal(count, 89);
+      assert.equal(totalDescs, 257);
       if (lang === 'en') assert.deepEqual(leaks, []);
     };
 
     const checkFlat = (lang) => {
-      assert.equal(flat.tools.size, 85);
+      assert.equal(flat.tools.size, 89);
       const leaks = [];
       let totalDescs = 0;
       let zhCount = 0;
@@ -1016,9 +1016,9 @@ test('all 85 operations localize parameter descriptions across en -> zh -> en an
           }
         }
       }
-      assert.equal(totalDescs, 242);
+      assert.equal(totalDescs, 257);
       if (lang === 'en') assert.deepEqual(leaks, []);
-      else assert.equal(zhCount, 242);
+      else assert.equal(zhCount, 257);
     };
 
     // en -> zh -> en

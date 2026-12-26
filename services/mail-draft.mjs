@@ -1,3 +1,4 @@
+import { refField } from './resource-refs.mjs';
 import { randomInt, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
@@ -52,6 +53,10 @@ export const draftTool = {
     to: { type: 'string', required: true, description: '收件人邮箱，多个用英文逗号分隔，不带姓名' },
     subject: { type: 'string', required: true, description: '单行邮件主题' },
     text: { type: 'string', required: true, description: '完整纯文本正文' },
+    attachmentRefs: {
+      type: 'array', items: refField,
+      description: '文件 ref 数组，保存副本到下载目录，与 attachments 二选一',
+    },
     attachments: {
       type: 'string',
       description: '插件下载目录中的文件名或绝对路径，每行一个；发送前由用户核对',
@@ -65,15 +70,38 @@ export const draftTool = {
     } catch {
       // Allow unbound draft preparation for compatibility with legacy usage.
     }
-    const stored = from ? { ...draft, from } : draft;
     const draftId = randomUUID();
     const dir = join(io.home, 'drafts');
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(join(dir, `${draftId}.json`), JSON.stringify(stored), {
-      flag: 'wx',
-      mode: 0o600,
-      signal: io.signal,
-    });
+    const created = [];
+    let stored;
+    try {
+      if (args.attachmentRefs !== undefined) {
+        if (args.attachments !== undefined || !Array.isArray(args.attachmentRefs) ||
+            !args.attachmentRefs.length || args.attachmentRefs.length > 30)
+          io.fail('请提供 1–30 个文件引用，不能同时使用 attachments。');
+        const entries = args.attachmentRefs.map((ref) => io.refs.resolve(ref, true));
+        const { fileBytes } = await import('./resource-files.mjs');
+        let remaining = maxBytes;
+        for (const entry of entries) {
+          const { filename, bytes } = await fileBytes(entry, io, remaining);
+          remaining -= bytes.length;
+          io.checkBinding?.();
+          const saved = await io.save(draftId + '-' + (created.length + 1) + '-' + filename, new Response(bytes));
+          created.push(saved.path);
+        }
+        draft.attachments = created.map((file) => basename(file)).join('\n');
+        validate(draft, io);
+      }
+      stored = from ? { ...draft, from } : draft;
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      io.checkBinding?.();
+      await writeFile(join(dir, draftId + '.json'), JSON.stringify(stored), {
+        flag: 'wx', mode: 0o600, signal: io.signal,
+      });
+    } catch (error) {
+      await Promise.allSettled(created.map((path) => unlink(path)));
+      throw error;
+    }
     return {
       draftId,
       sent: false,

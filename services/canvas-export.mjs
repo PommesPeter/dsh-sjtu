@@ -54,6 +54,7 @@ export async function exportSource(source, { directory, name }, io) {
     const title = source.title.replace(/\s+/g, ' ').trim();
     const filename = withExtension(name?.trim() || title.replace(/[\\/]/g, '_'), '.md');
     const content = [`# ${title}`, url, text].filter(Boolean).join('\n\n') + '\n';
+    io.checkBinding?.();
     result = await io.exportFile(directory, filename, new Response(content));
   }
   return { ...result, ref: { type: 'workspace', id: result.path } };

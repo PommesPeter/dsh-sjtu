@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { discourseGrant, verifyAccess } from './auth.mjs';
 import { startCampus, campusAccess, stripClassroomCookies } from './campus.mjs';
 import mailTools, { createMailCache } from './services/mail.mjs';
+import { createResourceStore } from './services/resource-refs.mjs';
 import { createClassroomCache } from './services/teaching-classroom.mjs';
 import { createCanvasActivityCache } from './services/canvas.mjs';
 import { groups, settings, serviceEnvState, resolveStore, fail, ServiceError } from './runtime.mjs';
@@ -67,7 +68,9 @@ export function accountManager(env = process.env) {
     vaultKey: env.SJTU_VAULT_KEY ?? (env === process.env ? hostKey : undefined),
   });
   const versions = Object.fromEntries(Object.keys(groups).map((k) => [k, 0]));
+  const resources = createResourceStore();
   const bump = (key) => {
+    resources.clear(key);
     if (Object.hasOwn(versions, key)) versions[key] += 1;
   };
   const access = campusAccess(store, env);
@@ -453,6 +456,7 @@ export function accountManager(env = process.env) {
     mailCache,
     classroomCache,
     canvasActivityCache,
+    resources,
     captureApproval,
     verifyApproval,
   };

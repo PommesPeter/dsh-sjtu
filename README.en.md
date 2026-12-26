@@ -37,6 +37,7 @@ Campus Sign-In opens a browser on the computer running DeepSeek Harness. The win
 
 ## Example prompts
 
+- **Compare documents.** Find the project requirements in Canvas and email attachments and compare their deadlines.
 - **Timetable.** Which classes next Tuesday are only ten minutes apart? Show me both classrooms side by side.
 - **Review a lecture.** Find last week’s Data Structures recording. Summarize minutes 15–30 and include a timestamp for each point.
 - **Choose a course.** Compare the Data Structures syllabus with the last two years of jCourse reviews. Separate grading requirements from student feedback.

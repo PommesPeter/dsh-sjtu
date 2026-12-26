@@ -127,7 +127,7 @@ test('skill provider satisfies dsh-skill contract and respects AbortSignal', asy
   const provider = providers[0];
   assert.equal(provider.name, 'dsh-sjtu');
   const list = await provider.list({ signal: new AbortController().signal });
-  assert.equal(list.length, 9);
+  assert.equal(list.length, 10);
   for (const candidate of list) {
     assert.match(candidate.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
     assert.equal(candidate.provider, 'dsh-sjtu');

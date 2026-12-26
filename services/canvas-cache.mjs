@@ -104,7 +104,7 @@ function listCourses(args, io) {
   return { ...paginate(items), freshness: fresh(index.syncedAt), coverage: coverage('cached_courses', []) };
 }
 
-function sourceRef(courseId, kind, id) {
+export function sourceRef(courseId, kind, id) {
   if (kind === 'link') return `canvas-module-item:${id}`;
   if (kind === 'file' || kind === 'assignment') return `canvas-${kind}:${id}`;
   return `canvas-${kind}:${courseId}:${id}`;
@@ -178,7 +178,7 @@ function* sources(get, courseId) {
   if (groups) for (const key of Object.keys(sections)) yield* groups[key] ?? [];
 }
 
-function search(args, io) {
+export function search(args, io, all = false) {
   const paginate = page(args, io);
   if (args.courseId !== undefined) checkId(args.courseId, io);
   if (args.kind !== undefined && !['file', 'page', 'assignment', 'discussion', 'link'].includes(args.kind))
@@ -198,7 +198,7 @@ function search(args, io) {
       }
     }
     return {
-      ...paginate([...unique.values()]),
+      ...(all ? { items: [...unique.values()] } : paginate([...unique.values()])),
       courses,
       freshness: fresh(index?.syncedAt),
       coverage: coverage('cached_titles', warnings),

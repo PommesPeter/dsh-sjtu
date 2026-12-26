@@ -70,13 +70,40 @@ dsh plugin --profile web exec dsh-sjtu send DRAFT_ID
 
 **文稿太长**　先用 `nextOffset` 读完当前时间段，再用 `nextStartSeconds` 进入下一段。要导出同一教学班的完整文稿，可用 `download_classroom_transcripts`。
 
+## 文件引用
+
+可以直接问「找出 Canvas 和邮件里的项目要求，对照两份文档列出不同的截止日期」。模型拿到资料的 `ref` 后，可以继续阅读或导出，无需手动拼接下载链接。
+
+| 操作 | 用法 |
+| --- | --- |
+| `search_resources` | 按标题搜索已同步的 Canvas 资料、邮件主题及附件名，以及本次运行中列出的云盘文件和插件记录的下载。可用 `source` 限定来源，或设 `filesOnly: true`。 |
+| `read_resource` | 读 Canvas 页面、作业、讨论、邮件正文或文件。正文里的文件分别列在 `files` 和 `attachments` 中。 |
+| `read_document` | 传入 `isFile: true` 的文件引用，本机提取 PDF、DOCX、PPTX 及 UTF-8 文本。 |
+| `export_resource` | 经逐次审批，向已有的绝对目录写入原文件、Canvas Markdown 或邮件正文 TXT。同名文件会保留。 |
+
+搜索不联网，结果只覆盖已有索引。需要最新资料时，用 `canvas_materials`、`mail_search`、`mail_read` 或 `pan_list` 直接获取引用。邮件索引按文件夹保留最近 300 个 UID 范围。云盘不自动遍历子目录。本地文件仅接受插件签发的下载引用，不能直接传入任意路径。
+
+```js
+// 以下为工具调用示意。ref 取自选定的结果，请原样传回 type、id、key。
+sjtu({ op: "search_resources", args: { query: "项目要求", filesOnly: true } })
+sjtu({ op: "read_document", args: { ref, limit: 6000 } })
+// nextOffset 有值时
+sjtu({ op: "read_document", args: { ref, offset: nextOffset } })
+```
+
+引用与登录绑定关联，只在当前插件进程内有效，最多保留 4096 条。重启、重新绑定或引用失效后，请重新列出资料。旧的 `link_canvas_source` 仍接受 Canvas 索引的 `ref.id`。外部模块链接不能当成文件。
+
+**续读和隐私**　同一引用在 5 分钟内续读可复用最近 8 份解析结果。从头读取会重新获取原件。解析上限为每个文件 32 MiB、200 万字符，PDF 和演示文稿最多 1000 页。仅读取文字层，扫描件不做 OCR。解析器不会把文件上传到第三方，返回的文字可能进入模型上下文。
+
+**草稿附件**　将文件引用数组传给 `mail_draft` 的 `attachmentRefs`，插件会在下载目录保存独立副本。它与原来的 `attachments` 参数二选一，最多 30 个文件、合计 70 MiB。整封邮件和网页不能直接用作附件。草稿和副本会保存在本机，发信仍需本人在终端确认。
+
 ## 配置与本地数据
 
 在启动 DSH 的环境里设置变量。只使用默认设置时，无需添加配置文件。
 
 | 变量 | 用途 |
 | --- | --- |
-| `SJTU_TOOL_MODE` | 默认 `compact`。设为 `flat` 时，分别注册 85 个工具。 |
+| `SJTU_TOOL_MODE` | 默认 `compact`。设为 `flat` 时，分别注册 89 个工具。 |
 | `SJTU_LOCALE` | 默认跟随 DSH 语言。可指定 `zh` 或 `en`。 |
 | `SJTU_BROWSER` | 默认自动检测登录浏览器，可指定 `chrome` 或 `msedge`。 |
 | `SJTU_WEB_STORE` | 凭据存储方式，默认 `keyring`，另有 `memory` 和 `server`。 |
@@ -109,11 +136,13 @@ dsh plugin --profile web exec dsh-sjtu send DRAFT_ID
 
 **网页已经登录，面板还在等待。** 完成二次验证后保持窗口打开，等待跳回 `i.sjtu.edu.cn`。超过五分钟仍未完成，可取消后重新登录。
 
+**课程列表为空或缺课。** `classroom_courses` 只列出本学期课程。插件优先使用交大视频标记的当前学期。没有标记时，按上海日期匹配学期，含首尾两天。没有匹配学期时列表为空，多个学期同时匹配时会提示核对。
+
 **没有看到某门课的回放。** 先在 [交大视频](https://v.sjtu.edu.cn/) 确认权限。绑定 Canvas 后，插件可通过 Canvas 续接课堂会话。切换或断开 Canvas 会清除关联会话。
 
 ## 开发
 
-默认模式只注册一个 `sjtu` 工具，通过 9 个领域技能按需提供说明。以下是模型工具的调用示例，聊天框中直接输入自然语言或 `/sjtu` 命令即可。
+默认模式只注册一个 `sjtu` 工具，通过 10 个领域技能按需提供说明。以下是模型工具的调用示例，聊天框中直接输入自然语言或 `/sjtu` 命令即可。
 
 ```js
 sjtu({ op: "help", args: { domain: "canvas" } })
@@ -127,6 +156,7 @@ sjtu({ op: "query_assignments", args: { completed: false, limit: 10 } })
 | `sjtu-academics` | 成绩、GPA、排名、修业进度与培养方案 |
 | `sjtu-classroom` | 课堂录像与文稿 |
 | `sjtu-pan` | 云盘目录和文件传输 |
+| `sjtu-resources` | 跨来源搜索、正文与文档阅读、导出 |
 | `sjtu-canvas` | 课程、作业、公告和资料 |
 | `sjtu-jcourse` | 官方开课、大纲与 jCourse 评价 |
 | `sjtu-shuiyuan` | 水源社区主题与互动 |

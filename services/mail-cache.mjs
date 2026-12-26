@@ -82,6 +82,6 @@ export function searchSnapshot(snapshot, criteria, offset, limit) {
     coverage: coverage(snapshot),
     total: items.length,
     nextOffset: offset + limit < items.length ? offset + limit : null,
-    items: items.slice(offset, offset + limit),
+    items: items.slice(offset, offset + limit).map(({ attachmentIndex, ...item }) => item),
   };
 }

@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>交大登录助手 · 本机自检</title>
+<style>:root{color-scheme:light dark;font:14px/1.7 system-ui,sans-serif}body{max-width:540px;margin:10vh auto;padding:0 22px}h1{font-size:19px;font-weight:550}strong{overflow-wrap:anywhere}section{border:1px solid #8885;border-radius:16px;padding:15px 20px}#status{color:light-dark(#107653,#5ad59c)}p{margin:.6em 0}small{opacity:.7}</style>
+<body><small>dsh · 校园统一登录</small><h1 id="status">本机登录助手已启动</h1><section>允许连接的 dsh 地址<br><strong id="address"></strong><p id="tip">请回到这个地址的「交大账号」面板，点击「重试连接」。如果浏览器不允许页面直接连接本机，可改用「在本机窗口连接」。</p></section><p>无需在此处输入账号或密码。请保留启动助手的终端。</p>
+<script>
+const origin=TRUSTED_ORIGIN;
+const statusText=document.getElementById('status'),tip=document.getElementById('tip');
+document.getElementById('address').textContent=origin;
+if(window.opener && location.hash==='#connect'){
+  let id,starting=false;
+  const channel=new MessageChannel();
+  const send=msg=>channel.port1.postMessage(msg);
+  const call=async (body,keepalive=false)=>{
+    const r=await fetch('/session',{method:'POST',headers:{'Content-Type':'application/json','X-SJTU-Local':'3'},credentials:'omit',cache:'no-store',redirect:'error',keepalive,body:JSON.stringify({...body,id})});
+    return r.json();
+  };
+  tip.textContent='正在等待已授权的 dsh 页面…';
+  channel.port1.onmessage=async event=>{
+    if(!opener||opener.closed||event.data?.kind!=='sjtu-local-request')return;
+    const {action,key,fields}=event.data;
+    if(!['start','status','close','forget','query'].includes(action)||!key)return;
+    if(action==='start'?(id||starting):!id)return;
+    if(action==='start')starting=true;
+    try{
+      const reply=await call({action,...(action==='start'?{remember:true}:action==='query'?{name:fields?.name,args:fields?.args}:{})});
+      if(action==='start'&&reply.ok){id=reply.id;delete reply.id;tip.textContent='请在弹出的交大官网完成认证，成功后 dsh 将自动更新。'}
+      if(action==='status'&&reply.ready){statusText.textContent='已连接 dsh';tip.textContent='请保留此窗口，可以切回 dsh 查询。'}
+      if(action==='close'||action==='forget'){id=null;statusText.textContent='已断开';tip.textContent='可以关闭本窗口。'}
+      if(!reply.ok)tip.textContent=reply.message||'连接已结束，请回到 dsh 重试。';
+      send({kind:'sjtu-local-response',key,reply});
+    }catch{send({kind:'sjtu-local-response',key,reply:{ok:false,message:'助手连接中断，请重新启动。'}})}
+  };
+  addEventListener('pagehide',()=>{channel.port1.close();if(id)call({action:'close'},true).catch(()=>{})});
+  opener.postMessage({kind:'sjtu-window-ready'},origin,[channel.port2]);
+}
+</script></body></html>

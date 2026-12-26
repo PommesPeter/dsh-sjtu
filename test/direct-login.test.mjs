@@ -75,6 +75,33 @@ test('local launch permits only the configured HTTPS origin and no URL or sessio
   assert.equal((await send({ action: 'status', id })).status, 410);
 });
 
+test('local self-check and user-opened compatibility window pin their origin and never start login on GET', async (t) => {
+  const server = localServer(trusted);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('x-frame-options'), 'DENY');
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  const html = await page.text();
+  assert(html.includes(JSON.stringify(trusted)));
+  assert(!html.includes('TRUSTED_ORIGIN'));
+  const query = (origin) =>
+    fetch(base + '/session', {
+      method: 'POST',
+      headers: { Origin: origin, 'X-SJTU-Local': '3', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'health' }),
+    });
+  assert.equal((await query('http://127.0.0.1:9')).status, 403);
+  assert.equal((await query(base)).status, 200);
+  assert.equal((await query(trusted)).status, 200);
+});
+
 test('the settings form keeps its normal same-origin policy; only its separate local transport may contact loopback', async (t) => {
   const manager = accountManager({ SJTU_WEB_STORE: 'memory' });
   t.after(() => manager.dispose());

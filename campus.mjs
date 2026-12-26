@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { CookieJar } from 'tough-cookie';
 import {
   browserJar,
@@ -38,12 +40,43 @@ export async function verifyCampus(site, io) {
   else fail('未知的校园服务。');
 }
 
+export function browserOptions() {
+  if (process.env.SJTU_BROWSER) return { channel: process.env.SJTU_BROWSER };
+  if (process.platform === 'linux') {
+    for (const executablePath of [
+      '/usr/bin/google-chrome',
+      '/usr/bin/microsoft-edge',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ])
+      if (existsSync(executablePath)) return { executablePath };
+  }
+  if (process.platform === 'win32') {
+    for (const name of ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe']) {
+      for (const root of [
+        process.env.ProgramFiles,
+        process.env['ProgramFiles(x86)'],
+        process.env.LOCALAPPDATA,
+      ]) {
+        if (root && existsSync(join(root, name))) return { executablePath: join(root, name) };
+      }
+    }
+  }
+  if (
+    process.platform === 'darwin' &&
+    !existsSync('/Applications/Google Chrome.app') &&
+    existsSync('/Applications/Microsoft Edge.app')
+  )
+    return { channel: 'msedge' };
+  return { channel: 'chrome' };
+}
+
 async function openBrowser(hidden, jar) {
   const { chromium } = await import('playwright-core');
   const browser = await chromium
     .launch({
       headless: hidden,
-      channel: process.env.SJTU_BROWSER || 'chrome',
+      ...browserOptions(),
       args: ['--window-size=1000,800'],
     })
     .catch(() =>

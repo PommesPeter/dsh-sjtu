@@ -1,20 +1,64 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>校园会话</title>
 <script>
-// Kept in the dsh tab, independent of the lifetime of the settings or command dialog.
-const endpoint='http://127.0.0.1:47831/session';
+// A longer-lived child of the dsh document owns this connection across Settings mounts.
+const loopback='http://127.0.0.1:47831';
 let current;
 async function post(url,body,local,keepalive=false){
-  const response=await fetch(url,{method:'POST',credentials:local?'omit':'same-origin',cache:'no-store',redirect:'error',keepalive,
-    headers:{'Content-Type':'application/json',...(local?{'X-SJTU-Local':'3'}:{'X-SJTU-Panel':'1','X-SJTU-Device':'1'})},body:JSON.stringify(body)});
-  const data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'校园连接已结束。');return data;
+  const options={method:'POST',credentials:local?'omit':'same-origin',cache:'no-store',redirect:'error',keepalive,
+    headers:{'Content-Type':'application/json',...(local?{'X-SJTU-Local':'3'}:{'X-SJTU-Panel':'1','X-SJTU-Device':'1'})},body:JSON.stringify(body)};
+  if(local&&!keepalive&&body.action!=='query')options.signal=AbortSignal.timeout(15000);
+  let response;
+  try {response=await fetch(url,options)} catch {
+    if(!local)throw Error('dsh 服务连接中断，请刷新此页面。');
+    const denied=await navigator.permissions?.query({name:'local-network-access'}).catch(()=>null);
+    if(denied?.state==='denied')throw Error('浏览器拒绝访问本地网络。请在网站权限中允许本地网络，或使用「在本机窗口连接」。');
+    throw Error('网页没有连到这台电脑的 127.0.0.1:47831。请先打开「本机自检」，确认登录助手已启动。');
+  }
+  const data=await response.json().catch(()=>{throw Error(local?'本机 47831 端口未返回有效数据。请检查是否有旧助手或其他程序占用该端口。':'dsh 服务未返回有效数据，请刷新网页。')});
+  if(!response.ok||!data?.ok)throw Error(data?.message || (local?'本机登录助手没有响应，请检查版本。':'dsh 会话已结束，请刷新网页。'));return data;
 }
-function local(d,action,fields={}){return post(endpoint,{action,id:d.id,...fields},true,action==='close')}
+function popupTransport(d){
+  const popup=window.open(loopback+'/#connect','_blank','popup,width=620,height=420');
+  if(!popup)throw Error('请允许当前页面打开弹窗，再点击「在本机窗口连接」。');
+  const pending=new Map();
+  const ready=Promise.withResolvers();
+  const timeout=setTimeout(()=>ready.reject(Error('本机窗口未响应。请启动新版助手，核对自检页显示的域名与当前 dsh 地址。')),9000);
+  let port;
+  function message(event){
+    if(event.origin!==loopback||event.source!==popup||port||event.data?.kind!=='sjtu-window-ready'||!event.ports[0])return;
+    port=event.ports[0];port.onmessage=receive;clearTimeout(timeout);ready.resolve();
+  }
+  function receive(event){
+    if(event.data?.kind!=='sjtu-local-response')return;
+    const task=pending.get(event.data.key);if(!task)return;
+    pending.delete(event.data.key);
+    const reply=event.data.reply;
+    if(reply?.ok)task.resolve(reply);else task.reject(Error(reply?.message||'本机请求失败。'));
+  }
+  addEventListener('message',message);
+  const watcher=setInterval(()=>{if(popup.closed)stop(d)},1100);
+  d.dispose=()=>{
+    clearTimeout(timeout);clearInterval(watcher);removeEventListener('message',message);port?.close();
+    const error=Error('本机窗口已关闭。');ready.reject(error);
+    for(const task of pending.values())task.reject(error);pending.clear();
+    if(!popup.closed)popup.close();
+  };
+  return async(action,fields)=>{
+    await ready.promise;
+    if(popup.closed)throw Error('本机窗口已关闭。');
+    const key=crypto.randomUUID();const task=Promise.withResolvers();pending.set(key,task);
+    const deadline=setTimeout(()=>{pending.delete(key);task.reject(Error('本机助手响应超时，请重试。'))},action==='query'?120000:12000);
+    port.postMessage({kind:'sjtu-local-request',key,action,fields});return task.promise.finally(()=>clearTimeout(deadline));
+  };
+}
+function local(d,action,fields={}){return d.transport?d.transport(action,fields):post(loopback+'/session',{action,id:d.id,...fields},true,action==='close')}
 function remote(d,action,fields={}){return post(location.pathname,{action,service:'campus',flow:d.flow,...fields},false,action==='unpair')}
 function stop(d){
   if(current!==d)return;
   current=null;clearInterval(d.heartbeat);
   if(d.id)local(d,'close').catch(()=>{});
   if(d.flow)remote(d,'unpair').catch(()=>{});
+  d.dispose?.();
 }
 async function listen(d){
   try{
@@ -27,10 +71,11 @@ async function listen(d){
     }
   }finally{stop(d)}
 }
-async function login(remember){
+async function login(remember,compat=false){
   if(current)throw Error('已在连接，请勿重复登录。');
   const d=current={};
   try{
+    if(compat)d.transport=popupTransport(d);
     const start=await local(d,'start',{remember});d.id=start.id;
     if(current!==d){await local(d,'close');throw Error('登录已取消。')}
     for(;;){

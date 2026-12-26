@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { campusAccess, startCampus, verifyCampus } from './campus.mjs';
+import { browserOptions, campusAccess, startCampus, verifyCampus } from './campus.mjs';
 import { siteForTool } from './device.mjs';
 import teaching from './services/teaching.mjs';
 import pan from './services/pan.mjs';
@@ -117,7 +117,7 @@ async function approveQuery(origin, tool, args, signal) {
   const { chromium } = await import('playwright-core');
   const browser = await chromium.launch({
     headless: false,
-    channel: process.env.SJTU_BROWSER || 'chrome',
+    ...browserOptions(),
     args: ['--window-size=680,550'],
   });
   const close = () => {
@@ -189,12 +189,26 @@ export function localServer(trusted) {
         res.end(JSON.stringify(data));
       }
     };
-    if (
-      req.headers.host !== '127.0.0.1:' + server.address().port ||
-      req.url !== '/session' ||
-      req.headers.origin !== origin
-    )
-      return send(403, {});
+    const address = '127.0.0.1:' + server.address().port;
+    if (req.headers.host !== address) return send(403, {});
+    if (req.method === 'GET' && req.url === '/') {
+      const nonce = randomUUID();
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-frame-options': 'DENY',
+        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      });
+      res.end(
+        readFileSync(new URL('local-check.html', import.meta.url), 'utf8')
+          .replace('<script>', `<script nonce="${nonce}">`)
+          .replace('TRUSTED_ORIGIN', JSON.stringify(origin)),
+      );
+      return;
+    }
+    const same = req.headers.origin === `http://${address}`;
+    if (req.url !== '/session' || (!same && req.headers.origin !== origin)) return send(403, {});
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     if (req.method === 'OPTIONS') {
@@ -220,6 +234,7 @@ export function localServer(trusted) {
         if (raw.length > 16384) return send(413, {});
       }
       const { action, id, remember, name, args } = JSON.parse(raw);
+      if (action === 'health') return send(200, { ok: true, version: 3 });
       if (action === 'start') {
         if (typeof remember !== 'boolean') return send(400, {});
         if (session?.error) clear();
@@ -275,7 +290,14 @@ export async function companion() {
   const origin = configuredOrigin();
   const server = localServer(origin);
   server.listen(47831, '127.0.0.1');
-  await once(server, 'listening');
+  try {
+    await once(server, 'listening');
+  } catch (error) {
+    if (error.code === 'EADDRINUSE')
+      fail('本机 47831 端口已被占用。请先退出旧助手，或打开 http://127.0.0.1:47831/ 查看运行状态。');
+    throw error;
+  }
+  console.log('本机登录组件已就绪。可打开 http://127.0.0.1:47831/ 检查连接。');
   console.log(
     `已允许 ${origin} 启动校园登录。请在该网页点击「校园统一登录」，学校窗口将自动弹出。关闭终端即可停止。`,
   );

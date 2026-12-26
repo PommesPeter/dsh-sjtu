@@ -379,8 +379,14 @@
           actions(button('stop-device','取消登录'));return;
         }
         detail.append(node('p','将由本机浏览器打开交大统一身份认证，校园密码和 Cookie 留在本机。'));
-        const setup=node('details');setup.append(node('summary','首次使用或没有弹出窗口？'),node('p','远程网页需要已启动的本机登录组件。解压 1.5.0 源码包，双击「校园登录助手」（Windows 用 .cmd，macOS 用 .command），保留程序运行。若浏览器询问本地网络权限，请核对来源后允许。'),node('p','请使用最新版，并检查本机组件显示的可信地址与本页来源一致。'));
-        detail.append(setup);actions(button('device','前往学校登录','primary'));return;
+        const setup=node('details');
+        setup.append(node('summary','首次使用或没有弹出登录窗口？'),
+          node('p','1. 在打开此网页的电脑上解压 1.5.1 助手包，双击「校园登录助手」（Windows 用 .cmd，macOS 用 .command）。看到「本机登录组件已就绪」后保留终端。'),
+          node('p','2. 点击本机自检。如果打不开，说明当前浏览器无法访问助手。请先检查启动窗口的错误信息。'),
+          link('本机自检','http://127.0.0.1:47831/'),
+          node('p','3. 若自检正常，确认允许连接的地址与本页一致，再点「重试连接」。如果浏览器限制直接连接，可改用本机窗口。'),
+          node('p','当前 dsh 地址：'+location.origin,'hint'));
+        detail.append(setup);actions(button('window-login','在本机窗口连接'),button('device','重试连接','primary'));return;
       }
       if (configured && mode === 'view' && !grant) {
         if (!campus) detail.append(node('p','已保存此服务的凭据。验证连接可以检查授权是否仍然有效。','hint'));
@@ -507,7 +513,7 @@
       const action = event.target.closest('button')?.dataset.action;
       if (!action || busy) return;
       clearMessages();
-      if(action==='device')return beginCampus();
+      if(action==='device'||action==='window-login')return beginCampus(action==='window-login');
       if(action==='stop-device')return cancelLocal();
       if(action==='forget'){
         if(!confirm('清除本机保存的 jAccount 登录并断开此连接？'))return;
@@ -569,19 +575,19 @@
     function cancelLocal(){
       connecting=null;currentLink()?.close();render();clearMessages();$('notice').textContent='已取消登录。';
     }
-    async function beginCampus(){
+    async function beginCampus(compat=false){
       if(state.desktop)return request({action:'start',service:'campus'});
       if(connecting)return;
       const attempt=connecting={};clearMessages();render();$('refresh').disabled=true;
       try{
         const controller=await linkReady();if(connecting!==attempt)return;
-        const data=await controller.login(true);
+        const data=await controller.login(true,compat);
         if(connecting!==attempt)return;
         connecting=null;state=data;render();$('notice').textContent='校园统一登录成功。';
         window.focus();focusService('campus');
       }catch(e){
         if(connecting!==attempt)return;
-        connecting=null;render();$('error').textContent=e.name==='TypeError'||/Failed to fetch|NetworkError|Load failed/i.test(e.message)?'未能连接本机登录组件。请先启动 1.5.0 版校园登录助手，并允许浏览器访问本地网络。':e.message;
+        connecting=null;render();$('error').textContent=e.message||'校园登录未完成，请重新连接。';
         const details=detail.querySelector('details');if(details)details.open=true;
       }
     }

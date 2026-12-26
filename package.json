@@ -1,0 +1,58 @@
+{
+  "name": "dsh-sjtu",
+  "version": "1.0.0",
+  "description": "上海交通大学校园服务 · DeepSeek Harness plugin inspired by Dela",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "main": "./index.mjs",
+  "bin": {
+    "dsh-sjtu": "./cli.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "services",
+    "cordis.patch.yml",
+    "NOTICE.md",
+    "test",
+    "package-lock.json"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "sjtu",
+    "dela"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "scripts": {
+    "sjtu": "node cli.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-error": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-error": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^10.0.2",
+    "cheerio": "^1.1.2",
+    "file-type": "^22.4.0",
+    "imapflow": "^2.15.1",
+    "nodemailer": "^10.6.11",
+    "playwright-core": "^1.66.1",
+    "tough-cookie": "^6.0.0",
+    "zod": "^4.1.0"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "^2.1.3"
+  }
+}

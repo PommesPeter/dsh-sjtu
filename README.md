@@ -1,0 +1,69 @@
+# dsh-sjtu · 上海交大校园服务
+
+将 [Dela](https://github.com/Chang-Yo/Dela) 的校园接口接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。一个原生 `dsh.bundle`，含 70 个 `sjtu_*` 工具。无需安装 Dela、Electron、MCP 服务或单独运行后台进程。插件使用独立授权，按需配置各站点即可。
+
+## 安装与第一次使用
+
+已验证环境：Node.js 24.23、pnpm 10、dsh 0.3.0-rc.4。宿主要求 Node.js `^24.22.3 || >=26.13.1`。若命令已安装可跳过第一行。在下载目录运行：
+
+```sh
+npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
+dsh plugin --profile web add ./dsh-sjtu-1.0.0.tgz
+dsh plugin --profile web exec dsh-sjtu status
+dsh web
+```
+
+已启动的 Web 需要重启，并使用正常开放插件工具的会话。第一次可直接问 **“查一下交大教务处最新的学生通知，列出日期、标题和原文链接。”** 此查询不要求账号，部分文章仅限校内 IP。`dsh web --dump-config` 中应能找到 `id: sjtu`。宿主模型配置沿用 dsh。
+
+在另一个本机终端运行交互式配置，选择一个需要的服务。每次可追加一项，插件下次调用时读取新配置：
+
+```sh
+dsh plugin --profile web exec dsh-sjtu login
+```
+
+## 服务与授权
+
+以下命令均接在 `dsh plugin --profile web exec dsh-sjtu` 之后。命令中的 `web` 是安装的 profile，使用其他 profile 时相应替换。请在运行 dsh 的同一台电脑、同一系统用户下登录。
+
+| 子命令 | 可用能力 | 登录方式 |
+| --- | --- | --- |
+| 无需授权 | 教务处公开通知、正文、附件名称、翻页 | 校内限定文章请连接校内网络 |
+| `login campus teaching` | 本科课表、考试、成绩分项、官方绩点、修业进度、专业培养方案和附件、课程替代、开课、教学大纲和进度 | 教学信息服务网 |
+| `login campus graduate` | 研究生课表、教学周和节次 | 研究生系统 |
+| `login canvas` | 课程、公告、作业截止与提交状态、资料检索、页面与讨论、文件下载 | [Canvas 设置](https://oc.sjtu.edu.cn/profile/settings) 创建访问令牌 |
+| `login campus classroom` | 当前学期回放、视角、单画面 MP4 下载、按时间读文稿和批量导出 TXT | 从打开的 Canvas 课程进入“课堂视频”，等回放列表出现 |
+| `login jcourse` | 课程、教师、筛选、评价趋势、个人记录、积分、关注、评价、投票 | [选课社区 API Key](https://course.sjtu.plus/api-key) |
+| `login shuiyuan` | 水源分类、搜索、主题、楼层与长帖 | 浏览器打开终端生成的 Discourse 授权链接，将加密结果粘回终端 |
+| `login shuiyuan --write` | 上述能力和回复、私信、点赞 | 重新授权 read,write；取消点赞在网页进行 |
+| `login mail` | 交大邮箱文件夹、搜索、只读正文、附件下载、草稿、审阅发送 | 完整 `@sjtu.edu.cn` 邮箱地址和邮箱密码，首次访问时验证 |
+| `login campus pan` | 个人云盘目录、下载、新建目录、分块上传 | 交大云盘；Dela 项目的目录是 `Dela/projects` |
+
+`campus` 会打开独立的可见 Chrome 窗口，支持 `SJTU_BROWSER=msedge`。需有图形桌面，直接在学校登录页完成 jAccount 和二次验证。保留目标页面，切回终端确认保存；四个入口共用此插件的校园 Cookie，使用哪个站点就先进入哪个站点。切换账号前请先 `logout`。`status` 只检查本地配置，授权过期时重新登录对应服务。
+
+## 在对话里使用
+
+- “按截止时间列出未来 7 天的 Canvas 作业，区分未交、已交和待确认；再对照这周的课表安排复习时间。”
+- “查 2025-2026-2 学期的开课班级、考核方式和教材，对照 jCourse 近两年的评价，分别标注官方信息和学生观点。”
+- “找到上周那节数据结构的课堂录像，整理 15:00 到 30:00 的文稿要点，保留时间戳。”
+- “在水源搜索毕业手续的经验帖，给我主题和楼层依据。不要回复。”
+- “搜索本月来自教务办的邮件，拟一封回复草稿，等我审阅。”
+
+**写入规则**：jCourse、水源和云盘共 12 项线上修改通过 dsh `approval` 逐次请求批准，仅 `allowed-once` 放行；无审批通道、用户拒绝或取消都不提交。社区修读记录只影响 jCourse，正式选退课请去教务系统办理。云盘只允许上传 `~/.dsh-sjtu/downloads/` 中的单个普通文件，不覆盖同名文件。发送邮件由本人在交互终端审阅全文、收件人和附件，按提示输入一次性确认码：
+
+```sh
+dsh plugin --profile web exec dsh-sjtu send <草稿编号>
+```
+
+将 `<草稿编号>` 整段换成草稿工具返回的 `draftId`。如网络中断导致投递状态不明，先检查邮箱再操作。草稿保留为 `.json.sending` 防止重复发送。
+
+## 数据与权限
+
+- 仅在可信的个人 dsh 环境启用。账号按操作系统用户共享，工具结果（包括所查邮件、成绩、文稿等）会进入 dsh 会话，并可能发送给当前模型提供商。勿向他人开放有权调用这些工具的实例。
+- 登录信息经 AES-256-GCM 加密后存储在 `~/.dsh-sjtu/accounts.bin`，密钥存系统钥匙串（macOS Keychain、Windows Credential Manager、Linux Secret Service）。插件不读取 Dela 或个人浏览器的凭据文件。不要将令牌、Cookie 或密码发给模型。Linux 桌面请确保 Secret Service 已解锁。
+- 无钥匙串环境可由宿主进程的秘密管理器注入 `SJTU_CANVAS_TOKEN`、`SJTU_JCOURSE_KEY`、`SJTU_MAIL_USER` + `SJTU_MAIL_PASSWORD`、`SJTU_SHUIYUAN_KEY` + `SJTU_SHUIYUAN_CLIENT_ID` 或 `SJTU_CAMPUS_JAR`（tough-cookie 序列化 JSON）。环境变量优先，按服务使用；它们可能被子进程继承。默认推荐钥匙串。
+- 本地下载和草稿为普通文件，保存在 `~/.dsh-sjtu/downloads` 和 `drafts`，请自行清理。普通下载单文件限 512 MiB，课堂视频限 4 GiB，邮件发送附件合计限 70 MiB。同名下载需要先移动原文件。云盘按文件操作，未实现 Dela 桌面端的自动项目同步；视频按文件下载，不内嵌播放器。
+- `logout [服务名]` 清除相应本机保存的凭据，省略服务名则全部清除。单独撤销站点授权、清理已注入环境变量和下载文件。卸载请运行 `dsh plugin --profile web remove dsh-sjtu` 并重启。
+
+## 源码与验证
+
+安装包含可读 ESM 源文件、测试和 GPL 许可。可解压目录进入 `package/`，执行 `npm install`、`npm test`、`npm pack`。源码 checkout 含 lock 文件时使用 `npm ci`。开发时也可以在本目录 `dsh plugin --profile web add .` 链接源代码，再用 `npm run sjtu -- status` 检查配置。测试使用模拟账号和响应；真实权限、校内网络及接口改版会影响实际返回。见 `NOTICE.md` 了解上游与改动。

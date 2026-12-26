@@ -63,6 +63,16 @@ const schedule = z.object({
     .optional(),
 });
 
+// The full-term endpoint can return weekly text labels instead of individual dates.
+const termSchedule = schedule.extend({ rqazcList: z.array(z.unknown()).optional() });
+
+export async function readUndergraduateSchedule(io, semester, week) {
+  const { url, options } = scheduleRequest(semester, week);
+  const data = readTeachingJson(io, await requestTeaching(io, url, options), week ? schedule : termSchedule);
+  if (week !== undefined && data.zs !== week) io.fail('教务网未返回指定教学周，请核对学期和周次');
+  return data;
+}
+
 export const onlineSchedule = tool(
   'online_schedule',
   '查询本科生本人学期或教学周课表和实践课，默认当前学期。研究生用 sjtu_graduate_schedule。',
@@ -71,9 +81,7 @@ export const onlineSchedule = tool(
     week: z.int().min(1).max(30).optional(),
   }),
   async ({ semester = currentSemester(), week }, io) => {
-    const { url, options } = scheduleRequest(semester, week);
-    const data = readTeachingJson(io, await requestTeaching(io, url, options), schedule);
-    if (week !== undefined && data.zs !== week) io.fail('教务网未返回指定教学周，请核对学期和周次');
+    const data = await readUndergraduateSchedule(io, semester, week);
     return {
       semester,
       week,

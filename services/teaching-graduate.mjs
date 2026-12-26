@@ -120,23 +120,25 @@ function lessons(rows, courses, week, monday) {
   return items.sort((a, b) => a.weekday - b.weekday || a.startPeriod - b.startPeriod);
 }
 
+export async function readGraduateSchedule(io, semester, week) {
+  const [start, end, term] = semester.split('-');
+  const code = { 1: `${start}09`, 2: `${end}02`, 3: `${end}06` }[term];
+  const [rows, courses] = await Promise.all([
+    graduateRows(io, 'xspkjgcx', code, lesson),
+    graduateRows(io, 'xsjxrwcx', code, course),
+  ]);
+  const monday = semesterStart(rows, courses);
+  return {
+    semester,
+    week,
+    semesterStart: monday === null ? null : dateText(monday),
+    items: lessons(rows, courses, week, monday),
+  };
+}
+
 export const graduateSchedule = tool(
   'graduate_schedule',
   '查询研究生本人学期或教学周课表，默认当前学期。日期根据首课日期推算。',
   z.strictObject({ semester: teachingSemester.optional(), week: z.int().min(1).max(30).optional() }),
-  async ({ semester = currentSemester(), week }, io) => {
-    const [start, end, term] = semester.split('-');
-    const code = { 1: `${start}09`, 2: `${end}02`, 3: `${end}06` }[term];
-    const [rows, courses] = await Promise.all([
-      graduateRows(io, 'xspkjgcx', code, lesson),
-      graduateRows(io, 'xsjxrwcx', code, course),
-    ]);
-    const monday = semesterStart(rows, courses);
-    return {
-      semester,
-      week,
-      semesterStart: monday === null ? null : dateText(monday),
-      items: lessons(rows, courses, week, monday),
-    };
-  },
+  ({ semester = currentSemester(), week }, io) => readGraduateSchedule(io, semester, week),
 );

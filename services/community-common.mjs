@@ -66,6 +66,26 @@ export async function request(io, site, url, headers, method = 'GET', body) {
   return result;
 }
 
+export const origin = 'https://shuiyuan.sjtu.edu.cn';
+
+export function shuiyuanHeaders(io) {
+  return {
+    'User-Api-Key': io.secret('SHUIYUAN_KEY'),
+    'User-Api-Client-Id': io.secret('SHUIYUAN_CLIENT_ID'),
+  };
+}
+
+export function shuiyuan(io, path, body) {
+  return request(io, '水源社区', new URL(path, origin), shuiyuanHeaders(io), body ? 'POST' : 'GET', body);
+}
+
+export async function fetchPosts(io, topicId, ids) {
+  const query = new URLSearchParams();
+  for (const value of ids) query.append('post_ids[]', value);
+  const data = await shuiyuan(io, `/t/${topicId}/posts.json?${query}`);
+  return new Map(data.post_stream.posts.map((item) => [item.id, item]));
+}
+
 // Only return readable text, without embeds, signed links or HTML attributes.
 export function readable(value, limit = 4000) {
   if (!value || typeof value !== 'string') return '';

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   tool,
   CAMPUS_ORIGIN,
+  exportDirectory,
   queryTeachingPage,
   readTeachingJson,
   requestTeaching,
@@ -148,7 +149,7 @@ export const programPlans = tool(
 export const downloadPlan = tool(
   'download_plan',
   '下载官方培养方案 PDF 或 DOCX。使用 sjtu_program_plans 相同的年级、专业、页码及返回的编号。',
-  programInput.extend({ programId: text }),
+  programInput.extend({ programId: text, directory: exportDirectory }),
   async (input, io) => {
     const programs = await findPrograms(io, input);
     const row = programs.items?.find(
@@ -171,7 +172,8 @@ export const downloadPlan = tool(
       io.fail('培养方案未返回可识别的 PDF 或 DOCX 文件。');
     }
     const name = row.fjm.replace(/\.(pdf|docx)$/i, '') + '.' + ext;
-    return io.save(name, new Response(body));
+    const file = new Response(body);
+    return input.directory ? io.exportFile(input.directory, name, file) : io.save(name, file);
   },
 );
 

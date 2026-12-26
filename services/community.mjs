@@ -1,24 +1,10 @@
 import { z } from 'zod';
-import { id, readable, request, text, tool } from './community-common.mjs';
+import { fetchPosts, id, readable, shuiyuan, text, tool } from './community-common.mjs';
+import { exportTopic } from './community-export.mjs';
 import jcourse, { changes as jcourseChanges } from './community-jcourse.mjs';
 
-const origin = 'https://shuiyuan.sjtu.edu.cn';
 const topicId = id.describe('水源主题 ID，正整数');
 const batchSize = 20;
-
-function shuiyuan(io, path, body) {
-  return request(
-    io,
-    '水源社区',
-    new URL(path, origin),
-    {
-      'User-Api-Key': io.secret('SHUIYUAN_KEY'),
-      'User-Api-Client-Id': io.secret('SHUIYUAN_CLIENT_ID'),
-    },
-    body ? 'POST' : 'GET',
-    body,
-  );
-}
 
 function summary(topic, users, excerpt) {
   const op = topic.posters?.find((p) => p.description?.includes('Original Poster')) ?? topic.posters?.[0];
@@ -99,10 +85,7 @@ function post(item, count) {
 }
 
 async function postsById(io, topicId, ids) {
-  const query = new URLSearchParams();
-  for (const value of ids) query.append('post_ids[]', value);
-  const data = await shuiyuan(io, `/t/${topicId}/posts.json?${query}`);
-  const found = new Map(data.post_stream.posts.map((item) => [item.id, item]));
+  const found = await fetchPosts(io, topicId, ids);
   return {
     topicId,
     posts: ids.filter((n) => found.has(n)).map((n) => post(found.get(n), ids.length)),
@@ -137,6 +120,19 @@ async function topic({ topicId, postNumber, offset }, io) {
 }
 
 const shuiyuanTools = [
+  tool(
+    'link_shuiyuan_topic',
+    '导出水源主题的全部可见楼层为本地 Markdown，在新建的专用子目录内保存可下载的图片和附件。',
+    {
+      topicId,
+      directory: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('已有本地目录的绝对路径，默认使用插件的 downloads 目录'),
+    },
+    exportTopic,
+  ),
   tool('shuiyuan_status', '在线验证水源社区授权，返回当前用户名。', {}, async (_, io) => {
     const { current_user } = await shuiyuan(io, '/session/current.json');
     if (typeof current_user?.username !== 'string' || !current_user.username)

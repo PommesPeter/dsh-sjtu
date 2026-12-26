@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, open, unlink } from 'node:fs/promises';
+import { mkdir, open, unlink, stat } from 'node:fs/promises';
 import { CookieJar } from 'tough-cookie';
 
 export class ServiceError extends Error {}
@@ -84,6 +84,12 @@ export function settings(store = vault(), env = process.env) {
   const get = (name) => env[`SJTU_${name}`] || (saved ??= store.read())[name];
   return {
     get,
+    account(service) {
+      const value = get(groups[service][0]);
+      if (!value) return null;
+      // Index caches by the credential binding; changing accounts must not expose a prior user's data.
+      return createHash('sha256').update(service).update(JSON.stringify(value)).digest('hex');
+    },
     secret(name) {
       const service = Object.keys(groups).find((k) => groups[k].includes(name));
       return (
@@ -140,6 +146,12 @@ export function browserJar(cookies) {
 }
 
 export async function saveDownload(dir, filename, response, signal, expectedBytes, video = false) {
+  const downloads = join(dir, 'downloads');
+  await mkdir(downloads, { recursive: true, mode: 0o700 });
+  return saveFile(downloads, filename, response, signal, expectedBytes, video);
+}
+
+async function saveFile(directory, filename, response, signal, expectedBytes, video = false) {
   if (!response.ok || !response.body) fail('下载接口未返回文件。');
   const name = String(filename)
     .split(/[\\/]/)
@@ -148,9 +160,7 @@ export async function saveDownload(dir, filename, response, signal, expectedByte
     .replace(/[. ]+$/, '');
   if (!name || name.startsWith('.') || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name))
     fail('文件名无效。');
-  const downloads = join(dir, 'downloads');
-  await mkdir(downloads, { recursive: true, mode: 0o700 });
-  const path = join(downloads, name);
+  const path = join(directory, name);
   const handle = await open(path, 'wx', 0o600).catch((err) =>
     fail(err.code === 'EEXIST' ? '同名文件已存在，请先移走原文件。' : '无法创建下载文件。'),
   );
@@ -214,6 +224,12 @@ export function createIO(signal, config = settings(), dir = home, transport = gl
     campus,
     secret: config.secret,
     status: config.status,
+    account: config.account,
+    async exportFile(directory, filename, response, expectedBytes) {
+      if (!isAbsolute(directory) || !(await stat(directory).catch(() => null))?.isDirectory())
+        fail('请选择已有的绝对目录。');
+      return saveFile(directory, filename, response, signal, expectedBytes);
+    },
     save: (filename, response, expectedBytes) =>
       saveDownload(
         dir,

@@ -4,6 +4,7 @@ import { trainingPlan, programPlans, downloadPlan, courseEquivalences } from './
 import { offerings, syllabi, syllabus, teachingProgress } from './teaching-catalog.mjs';
 import { onlineSchedule, examSchedule } from './teaching-schedule.mjs';
 import { graduateSchedule } from './teaching-graduate.mjs';
+import { syncSchedule, querySchedule } from './teaching-cache.mjs';
 import {
   classroomCourses,
   classroomVideos,
@@ -28,6 +29,8 @@ export default [
   teachingProgress,
   onlineSchedule,
   graduateSchedule,
+  syncSchedule,
+  querySchedule,
   examSchedule,
   classroomCourses,
   classroomVideos,

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import tools from '../services/teaching.mjs';
 
 const semester = '2025-2026-2';
@@ -30,6 +32,9 @@ function fixture(...replies) {
       const reply = replies.shift();
       if (reply instanceof Response) return reply;
       return typeof reply === 'string' ? new Response(reply) : Response.json(reply);
+    },
+    async exportFile(directory, name, response) {
+      return this.save(join(directory, name), response);
     },
     async save(path, response, expectedBytes) {
       if (path.endsWith('.mp4')) assert.equal(new URL(response.url).origin, 'https://live.sjtu.edu.cn');
@@ -160,6 +165,15 @@ test('plan export accepts only listed files of a supported type', async () => {
   await run('download_plan', args);
   assert.equal(calls.at(-1).form.fjsclj, 'private');
   assert.deepEqual(files, [{ path: '方案.pdf', text: '%PDF-1.7\nbody' }]);
+});
+
+test('plan export requires absolute output directories and passes the chosen destination to the host', async () => {
+  const record = grid({ jxzxjhxx_id: 'p1', njdm: '2024', zymc: '专业', fjm: '方案.pdf', fjsclj: 'private' });
+  const { run, files } = fixture(record, '%PDF-1.7\nbody');
+  const args = { cohort: '2024', programId: 'p1' };
+  await assert.rejects(run('download_plan', { ...args, directory: './relative' }), /directory/);
+  await run('download_plan', { ...args, directory: tmpdir() });
+  assert.equal(files[0].path, join(tmpdir(), '方案.pdf'));
 });
 
 test('offerings and teaching progress preserve explicit false, zero, and week; hide staff numbers', async () => {
@@ -368,6 +382,25 @@ test('transcript: exact time boundaries, character pagination and absence versus
   assert.equal(after.text, '');
   assert.equal((await run('classroom_transcript', args)).available, false);
   await assert.rejects(run('classroom_transcript', args), /登录/);
+});
+
+test('transcript export supports an explicit existing directory', async () => {
+  const { run, files } = fixture(
+    identity,
+    current,
+    videoPage([classroom]),
+    emptyPage,
+    videoPage([recording]),
+    transcript,
+  );
+  const args = { courseId: 3, videoIds: '11' };
+  await assert.rejects(
+    run('download_classroom_transcripts', { ...args, directory: 'relative' }),
+    /directory/,
+  );
+  const output = await run('download_classroom_transcripts', { ...args, directory: tmpdir() });
+  assert.equal(output.results[0].status, 'saved');
+  assert.equal(files[0].path, join(tmpdir(), '测试_课程-2026-09-15 08_00-11.txt'));
 });
 
 test('transcript export checks every id, deduplicates and reports each outcome', async () => {

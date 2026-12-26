@@ -1,6 +1,6 @@
 # dsh-sjtu · 上海交大校园服务
 
-将 [Dela](https://github.com/Chang-Yo/Dela) 的校园接口接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。一个原生 `dsh.bundle`，含 70 个 `sjtu_*` 工具。无需安装 Dela、Electron、MCP 服务或单独运行后台进程。插件使用独立授权，按需配置各站点即可。
+将 [Dela](https://github.com/Chang-Yo/Dela) 的校园接口接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。一个原生 `dsh.bundle`，默认提供 85 个 `sjtu_*` 工具，以及免模型的 `/sjtu` 命令；可切换为 62 个 Dela 原生操作和一个诊断工具的桥接模式。默认模式无需安装 Dela、Electron、MCP 服务或单独运行后台进程。插件使用独立授权，按需配置各站点即可。
 
 ## 安装与第一次使用
 
@@ -8,7 +8,7 @@
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-dsh plugin --profile web add ./dsh-sjtu-1.0.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.1.0.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -20,6 +20,40 @@ dsh web
 ```sh
 dsh plugin --profile web exec dsh-sjtu login
 ```
+
+## 直接在 Web 会话中试用
+
+在默认独立模式下，下面的命令由 dsh 人工命令系统直接处理，不向模型发送请求。每行单独发送：
+
+```text
+/sjtu status
+/sjtu news
+/sjtu add 整理课程笔记
+/sjtu todos
+/sjtu remove 待办的完整UUID
+/sjtu doctor
+```
+
+`/sjtu news 选课` 筛选教务处最新一页。`/sjtu doctor` 逐个探测 Dela `help`，不访问个人数据。使用自然语言与模型交互时，在 dsh 设置中配置自己的模型。
+
+## 缓存与导出
+
+- `sjtu_get_canvas_status` 查看同步状态；用 `sjtu_refresh_canvas_courses` 刷新目录，`sjtu_refresh_canvas_course` 同步单课资料索引，`sjtu_list_canvas_courses` 与 `sjtu_search_canvas_sources` 可离线查目录和跨课标题。`sjtu_link_canvas_source` 接 `sourceId`、已有绝对目录 `directory` 和可选 `name`，联网导出原文件或 Markdown。
+- `sjtu_refresh_assignments` 同步作业，`sjtu_query_assignments` 查询缓存；`sjtu_query_todos` 合并个人待办和只读 Canvas 作业。`sjtu_save_todo` 支持截止时间 `due`、单日时段 `span`、全天 `allDay` 或无时间 `null`，传已有 `id` 进行更新。`sjtu_remove_todo` 仅删除个人事项。
+- `sjtu_sync_schedule` 同步一学期本研课表，支持 `semester`、`source` 和第一教学周的 `semesterStart`。`sjtu_query_schedule` 按上海时间的 `startDate/endDate` 或 UTC `startAt/endAt` 查询缓存；缺少学期首日时请补充重同步。
+- `sjtu_link_shuiyuan_topic` 将主题全文、图片与附件导出到独立子目录。培养方案和课堂文稿也可选择已有绝对目录。指定目录写入、整帖导出、模型操作个人待办均要求 dsh 逐次审批。
+- 插件主目录 `~/.dsh-sjtu/` 下的 `canvas.sqlite`、`timetable.sqlite`、`todos.sqlite` 存放本地明文业务数据。前两者按凭据绑定隔离，更换令牌或校园 Cookie 后需重新同步。个人待办按本机用户共享。退出账号不删除缓存，彻底清理时请停止 dsh 后删除对应文件。
+
+## 可选：Dela 原生桥接模式
+
+如果已有桌面版 Dela，并希望直接复用它的脚本、资料和凭据，可在启动 dsh 的环境中显式配置下列绝对路径。仅使用可信的本机安装。`DELA_EXECUTABLE` 指向 Dela 可执行文件（兼容构建也可用对应 Node 24）；`DELA_SKILLS_DIR` 默认 `~/.dela/skills`；`DELA_NODE_MODULES` 指向 Dela 依赖目录；`DELA_USER_DATA` 为含 `dela.db` 的用户目录；`DELA_STORAGE` 为 Dela 存储目录。对源码构建可设置 `DELA_ROOT` 指向同时含 `out/skills` 和 `node_modules` 的根目录。桌面安装若依赖打包在 app.asar，文件系统检查可能无法直接识别虚拟目录，以实际探测为准。
+
+```sh
+dsh plugin --profile web exec dsh-sjtu doctor --probe
+SJTU_DELA_MODE=bridge dsh web
+```
+
+上述启动写法适用于 POSIX shell。桥接模式注册 `sjtu_dela_<域>_<操作>` 共 62 项与 `sjtu_dela_doctor`，替换独立模式工具集合。要求八个技能全部安装并能运行 `help`。接受原始 Dela 参数，jCourse 的 `confirmed` 在 dsh 单次批准后由插件注入。诊断命令的 `probe` 只验证脚本启动和命令声明，实际个人数据查询还需 Dela 完成相应登录及数据初始化。两种模式不会自动互相迁移资料。
 
 ## 服务与授权
 
@@ -59,7 +93,7 @@ dsh plugin --profile web exec dsh-sjtu send <草稿编号>
 ## 数据与权限
 
 - 仅在可信的个人 dsh 环境启用。账号按操作系统用户共享，工具结果（包括所查邮件、成绩、文稿等）会进入 dsh 会话，并可能发送给当前模型提供商。勿向他人开放有权调用这些工具的实例。
-- 登录信息经 AES-256-GCM 加密后存储在 `~/.dsh-sjtu/accounts.bin`，密钥存系统钥匙串（macOS Keychain、Windows Credential Manager、Linux Secret Service）。插件不读取 Dela 或个人浏览器的凭据文件。不要将令牌、Cookie 或密码发给模型。Linux 桌面请确保 Secret Service 已解锁。
+- 登录信息经 AES-256-GCM 加密后存储在 `~/.dsh-sjtu/accounts.bin`，密钥存系统钥匙串（macOS Keychain、Windows Credential Manager、Linux Secret Service）。默认独立模式不读取 Dela 或个人浏览器的凭据文件。不要将令牌、Cookie 或密码发给模型。Linux 桌面请确保 Secret Service 已解锁。
 - 无钥匙串环境可由宿主进程的秘密管理器注入 `SJTU_CANVAS_TOKEN`、`SJTU_JCOURSE_KEY`、`SJTU_MAIL_USER` + `SJTU_MAIL_PASSWORD`、`SJTU_SHUIYUAN_KEY` + `SJTU_SHUIYUAN_CLIENT_ID` 或 `SJTU_CAMPUS_JAR`（tough-cookie 序列化 JSON）。环境变量优先，按服务使用；它们可能被子进程继承。默认推荐钥匙串。
 - 本地下载和草稿为普通文件，保存在 `~/.dsh-sjtu/downloads` 和 `drafts`，请自行清理。普通下载单文件限 512 MiB，课堂视频限 4 GiB，邮件发送附件合计限 70 MiB。同名下载需要先移动原文件。云盘按文件操作，未实现 Dela 桌面端的自动项目同步；视频按文件下载，不内嵌播放器。
 - `logout [服务名]` 清除相应本机保存的凭据，省略服务名则全部清除。单独撤销站点授权、清理已注入环境变量和下载文件。卸载请运行 `dsh plugin --profile web remove dsh-sjtu` 并重启。

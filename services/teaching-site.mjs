@@ -1,4 +1,5 @@
 // SJTU teaching-site protocol and term codes adapted from Dela's sjtu/campus module.
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
 export const CAMPUS_ORIGIN = 'https://i.sjtu.edu.cn';
@@ -7,6 +8,7 @@ export const teachingSemester = z
   .regex(/^\d{4}-\d{4}-[123]$/)
   .refine((value) => Number(value.slice(5, 9)) === Number(value.slice(0, 4)) + 1);
 export const teachingPage = z.int().positive().default(1);
+export const exportDirectory = z.string().refine(isAbsolute).optional();
 
 export function currentSemester() {
   const now = new Date(Date.now() + 8 * 3600000);
@@ -23,6 +25,13 @@ export function semesterParams(semester) {
 
 const descriptions = {
   semester: '学期，如 2025-2026-1，末位 1 秋、2 春、3 夏。',
+  semesterStart: '第一教学周的日期，YYYY-MM-DD；可手动补充或校正学校返回的开学日期。',
+  source: '课表来源：undergraduate 本科、graduate 研究生，默认 auto（本科课表为空时查研究生）。',
+  startDate: '上海时区起始日期（含），YYYY-MM-DD，与 endDate 同用。',
+  endDate: '上海时区结束日期（含），YYYY-MM-DD，与 startDate 同用。',
+  startAt: '起始 UTC 时间（含），如 2026-03-02T00:00:00Z，与 endAt 同用。',
+  endAt: '结束 UTC 时间（不含），如 2026-03-02T08:00:00Z，与 startAt 同用。',
+  directory: '已存在的本地绝对目录，省略时保存到插件下载目录。',
   startSemester: '起始学期（含），如 2024-2025-1。',
   endSemester: '结束学期（含），如 2025-2026-2。',
   page: '页码，从 1 开始，每页 30 条。',

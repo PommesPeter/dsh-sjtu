@@ -1,15 +1,21 @@
 {
   "name": "dsh-sjtu",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "上海交通大学校园服务 · DeepSeek Harness plugin inspired by Dela",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "dsh-sjtu": "./cli.mjs"
   },
   "files": [
     "*.mjs",
+    "client.js",
     "services",
     "cordis.patch.yml",
     "NOTICE.md",
@@ -22,6 +28,12 @@
     "dela"
   ],
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-commands"
+      ]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
@@ -50,6 +62,7 @@
     "nodemailer": "^10.6.11",
     "playwright-core": "^1.66.1",
     "tough-cookie": "^6.0.0",
+    "turndown": "^7.2.5",
     "zod": "^4.1.0"
   },
   "optionalDependencies": {

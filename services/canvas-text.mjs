@@ -1,8 +1,11 @@
 // 下载链接有时也直接显示在正文或锚文本里。
 export function hideCredentials(text) {
-  return text.replace(
-    /https?:\/\/[^\s<>]+[?&](?:verifier|access_token|token|signature|x-amz-signature)=[^\s<>]*/gi,
-    '[临时链接已隐藏]',
+  return text.replace(/[^\s<>]+/g, (part) =>
+    /(?:[?&#]|%3f|%26)(?:amp;)?(?:verifier|(?:access_|session_)?token|signature|x-(?:amz|goog)-[\w-]+|awsaccesskeyid)(?:=|%3d)/i.test(
+      part,
+    )
+      ? '[临时链接已隐藏]'
+      : part,
   );
 }
 

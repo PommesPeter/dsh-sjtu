@@ -1,6 +1,6 @@
 // Course discovery, recording and transcript protocol adapted from Dela's sjtu/classroom.
 import { z } from 'zod';
-import { tool } from './teaching-site.mjs';
+import { exportDirectory, tool } from './teaching-site.mjs';
 
 const api = 'https://v.sjtu.edu.cn/jy-application-resourcemanage';
 const headers = { Accept: 'application/json', Referer: `${api}-ui/` };
@@ -289,12 +289,13 @@ export const downloadTranscripts = tool(
   '将当前学期同一教学班的完整课堂文稿逐份导出为带时间戳的 TXT。',
   z.strictObject({
     courseId: id,
+    directory: exportDirectory,
     videoIds: z
       .string()
       .trim()
       .regex(/^\d+(?:\s*,\s*\d+){0,99}$/),
   }),
-  async ({ courseId, videoIds }, io) => {
+  async ({ courseId, videoIds, directory }, io) => {
     const ids = [...new Set(videoIds.split(',').map(Number))];
     if (!ids.every((n) => id.safeParse(n).success)) io.fail('录像 id 必须是正整数。');
     const course = (await courses(io)).find((item) => item.id === courseId);
@@ -314,11 +315,19 @@ export const downloadTranscripts = tool(
         const title = `${course.name} · ${video.start} · 第 ${video.period || '?'} 节`;
         const name = `${course.name}-${video.start}`.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').slice(0, 70);
         const body = `${title}\n录像 ID：${video.id}\n\n${format(rows)}\n`;
-        const saved = await io.save(`${name}-${video.id}.txt`, new Response(body));
+        const filename = `${name}-${video.id}.txt`;
+        const file = new Response(body);
+        const saved = directory
+          ? await io.exportFile(directory, filename, file)
+          : await io.save(filename, file);
         results.push({ videoId: video.id, status: 'saved', ...saved });
       } catch {
         io.signal?.throwIfAborted();
-        results.push({ videoId: video.id, status: 'failed', error: '请检查文稿权限、登录状态和同名文件。' });
+        results.push({
+          videoId: video.id,
+          status: 'failed',
+          error: '请检查文稿权限、登录状态、导出目录和同名文件。',
+        });
       }
     }
     return { courseId, results };

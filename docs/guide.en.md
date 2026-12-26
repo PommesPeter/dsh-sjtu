@@ -109,6 +109,8 @@ Disconnecting a service leaves these files in place. The mail index, classroom c
 
 **The panel is still waiting after sign-in.** Finish any second-factor challenge and keep the window open until it returns to `i.sjtu.edu.cn`. If it takes more than five minutes, cancel and sign in again.
 
+**A course is missing or the list is empty.** `classroom_courses` lists only courses for the term marked as current by SJTU Video. If no term is marked, the plugin matches today’s date in Shanghai against each term’s start and end dates, inclusive. It returns an empty list if no term matches and reports an error if several match.
+
 **A course has no recordings.** Check your access on [SJTU Video](https://v.sjtu.edu.cn/). With Canvas connected, the plugin can use it to renew the classroom session. Switching or disconnecting Canvas clears the linked session.
 
 ## Development

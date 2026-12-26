@@ -268,7 +268,39 @@ async function allPages(io, path, filters, { parallel = false, originState } = {
   }
 }
 
-const termSchema = z.object({ id: remoteId, currentTerm: z.boolean().optional() });
+// The classroom API uses epoch milliseconds for terms, but Shanghai calendar days for queries.
+const campusDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
+const termId = z.union([id, z.string().regex(/^\d+$/).pipe(remoteId)]);
+const termDate = z.int().nonnegative().pipe(z.coerce.date());
+const termSchema = z
+  .object({
+    id: termId,
+    currentTerm: z.boolean().optional(),
+    acteBeginDate: termDate,
+    acteEndDate: termDate,
+  })
+  .refine((term) => term.acteBeginDate <= term.acteEndDate)
+  .transform((term) => ({
+    id: term.id,
+    begin: campusDay.format(term.acteBeginDate),
+    end: campusDay.format(term.acteEndDate),
+  }));
+const termList = z.array(termSchema);
+
+function selectTerm(io, payload, today) {
+  const terms = Array.isArray(payload) ? payload : (payload.result ?? payload.data);
+  if (!Array.isArray(terms)) io.fail(formatError);
+  // A marked term is authoritative. Older entries may not include their calendar dates.
+  const marked = terms.filter((term) => term?.currentTerm === true);
+  const candidates = termList.safeParse(marked.length ? marked : terms);
+  if (!candidates.success) io.fail('交大视频返回的学期编号或日期无效，请在官网核对。');
+  const matches = marked.length
+    ? candidates.data
+    : candidates.data.filter(({ begin, end }) => begin <= today && today <= end);
+  if (matches.length > 1) io.fail('交大视频返回了多个匹配的学期，请在官网核对。');
+  return matches[0];
+}
+
 const courseSchema = z.object({
   teclId: remoteId.nullable(),
   subjCode: z.string().nullish(),
@@ -284,60 +316,50 @@ const videoSchema = z.object({
 
 async function courses(io) {
   const state = cacheState(io);
+  const now = Date.now();
+  const today = campusDay.format(now);
   if (state) {
-    if (state.courses && Date.now() < state.courses.expiresAt) return [...state.courses.value];
-    if (state.coursesInflight && !state.coursesInflight.controller.signal.aborted)
-      return [...(await state.coursesInflight.join(io.signal))];
+    if (state.courses?.day === today && now < state.courses.expiresAt) {
+      return [...state.courses.value];
+    }
+    const inflight = state.coursesInflight;
+    if (inflight?.day === today && !inflight.task.controller.signal.aborted)
+      return [...(await inflight.task.join(io.signal))];
   }
   const runLoad = async (reqIO) => {
     await checkLogin(reqIO, { originState: state });
     assertCurrent(reqIO, state);
     const payload = await request(reqIO, '/v1/list/termYear', state);
     assertCurrent(reqIO, state);
-    const terms = parse(
-      reqIO,
-      z.array(termSchema),
-      Array.isArray(payload) ? payload : (payload.result ?? payload.data),
-    );
-    const term = terms.find((t) => t.currentTerm) ?? terms.at(-1);
+    const term = selectTerm(reqIO, payload, today);
     if (!term) return [];
-    let records;
-    let vodRows;
-    if (state) {
-      [records, vodRows] = await Promise.all([
-        allPages(
-          reqIO,
-          'myself/curriculum',
-          { acteId: String(term.id), courBeginTime: '', courEndTime: '' },
-          { parallel: true, originState: state },
-        ),
-        allPages(reqIO, 'group_subject_vod_list/t-1', order, { parallel: true, originState: state }),
-      ]);
-    } else {
-      records = await allPages(
-        reqIO,
-        'myself/curriculum',
-        {
-          acteId: String(term.id),
-          courBeginTime: '',
-          courEndTime: '',
-        },
-        { originState: state },
-      );
-      vodRows = await allPages(reqIO, 'group_subject_vod_list/t-1', order, { originState: state });
-    }
+
+    // Without both dates the server can ignore acteId and return multiple terms.
+    const options = { parallel: Boolean(state), originState: state };
+    const filters = {
+      acteId: String(term.id),
+      courBeginTime: `${term.begin} 00:00:00`,
+      courEndTime: `${term.end} 23:59:59`,
+    };
+    const timetable = () => allPages(reqIO, 'myself/curriculum', filters, options);
+    const onDemand = () => allPages(reqIO, 'group_subject_vod_list/t-1', order, options);
+    const sources = state
+      ? await Promise.all([timetable(), onDemand()])
+      : [await timetable(), await onDemand()];
     assertCurrent(reqIO, state);
-    // The on-demand list also contains previous terms and same-name sections.
-    for (const row of vodRows) {
-      if (parse(reqIO, remoteId, row?.acteId) === term.id) records.push(row);
-    }
+
+    // Filter both feeds before deduplication so an old section cannot replace a current one.
     const byId = new Map();
-    for (const { teclId, subjCode, subjName } of parse(reqIO, z.array(courseSchema), records)) {
-      if (teclId) byId.set(teclId, { id: teclId, code: subjCode ?? '', name: subjName });
+    for (const rows of sources) {
+      for (const row of rows) {
+        if (parse(reqIO, termId, row?.acteId) !== term.id) continue;
+        const { teclId, subjCode, subjName } = parse(reqIO, courseSchema, row);
+        if (teclId) byId.set(teclId, { id: teclId, code: subjCode ?? '', name: subjName });
+      }
     }
     const list = [...byId.values()];
-    if (state && isCurrentState(reqIO, state)) {
-      state.courses = { value: list, expiresAt: Date.now() + COURSES_TTL_MS };
+    if (state && isCurrentState(reqIO, state) && campusDay.format(Date.now()) === today) {
+      state.courses = { day: today, value: list, expiresAt: Date.now() + COURSES_TTL_MS };
     }
     return list;
   };
@@ -345,9 +367,9 @@ async function courses(io) {
     typeof io.withSignal === 'function' ? io.withSignal(taskSignal) : { ...io, signal: taskSignal };
   if (state) {
     const task = startSharedTask((taskSignal) => runLoad(withTaskSignal(taskSignal)), state.controller.signal);
-    state.coursesInflight = task;
+    state.coursesInflight = { day: today, task };
     const clear = () => {
-      if (state.coursesInflight === task) state.coursesInflight = null;
+      if (state.coursesInflight?.task === task) state.coursesInflight = null;
     };
     task.onSettled(clear);
     return [...(await task.join(io.signal))];

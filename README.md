@@ -8,7 +8,7 @@
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
-dsh plugin --profile web add ./dsh-sjtu-1.2.0.tgz
+dsh plugin --profile web add ./dsh-sjtu-1.2.1.tgz
 dsh plugin --profile web exec dsh-sjtu status
 dsh web
 ```
@@ -17,7 +17,7 @@ dsh web
 
 ## 可视化账号管理
 
-在 **设置 → 交大账号** 打开面板，也可以在当前 Web 会话中单独发送 `/sjtu login`，或点击 `/sjtu status` 结果上方的「交大账号」。这些入口无需模型 API Key。选择服务，按指引连接、重新验证、更换或断开。凭据仅通过 dsh 所有者可用的同源请求提交到运行插件的服务器，表单内容不写入对话或模型工具参数。请仅在自己控制的实例上使用，本机以外须使用 HTTPS。在同一个 dsh 实例内，所有工作区共用相同绑定。
+在 **设置 → 交大账号** 打开面板，也可以在当前 Web 会话中单独发送 `/sjtu login`，或点击 `/sjtu status` 结果上方的「交大账号」。这些入口无需模型 API Key。在服务列表点「连接」展开授权表单。点「管理」可以重新验证、更换授权或断开连接，点「收起」关闭当前行。面板会跟随 dsh 的字体和明暗主题。凭据仅通过 dsh 所有者可用的同源请求提交到运行插件的服务器，表单内容不写入对话或模型工具参数。请仅在自己控制的实例上使用，本机以外须使用 HTTPS。在同一个 dsh 实例内，所有工作区共用相同绑定。
 
 - Canvas、jCourse、邮箱（IMAP）和水源授权均先在线验证再保存；校验失败保留原绑定。水源默认只读，发起后 5 分钟内在面板粘贴官方授权页的密文。断开仅清除当前绑定；撤销令牌请前往相应网站。环境变量托管的服务只能在部署端更换。
 - `campus` 通过运行 dsh 的电脑上独立打开的 Chrome / Edge 完成官方 jAccount 登录，面板不接收校园密码或 Cookie。无图形桌面的沙箱会标明此限制。需要教务网等服务时请在个人电脑启动 dsh。

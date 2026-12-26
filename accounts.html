@@ -8,161 +8,107 @@
   <style>
     :root {
       color-scheme: light dark;
-      --page: #f3f4f7; --surface: #fff; --soft: #f7f8fa; --line: #e4e6eb;
-      --text: #20232c; --muted: #606775; --edge: #ccd0d8;
-      --red: #a72038; --tint: #fff2f3; --rose: #edbcc4;
-      --green: #127154; --mint: #e8f7f0; --focus: #226ac6;
-      --blue: #4063af; --teal: #087b82; --gold: #a15a16; --violet: #6853ad;
-      font: 14px/1.6 system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      --surface:light-dark(#fff,#2c2c2e); --page:light-dark(#f5f6f7,#151517);
+      --text:light-dark(#0f1115,#f9fafb); --secondary:light-dark(#61666b,#cfd3d6);
+      --muted:light-dark(#81858c,#adb2b8); --line:light-dark(#00000029,#fff3);
+      --thin:light-dark(#0000001f,#ffffff29); --soft:light-dark(#f5f6f7,#353638);
+      --hover:light-dark(#2631480f,#ffffff12); --input:light-dark(white,#1b1b1c);
+      --brand:light-dark(#0f1115,#f9fafb); --on-brand:light-dark(white,#0f1115);
+      --focus:light-dark(#4176e6,#7aaaff); --error:light-dark(#cf2828,#ff8282); --success:#22c55e;
+      --font:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Helvetica Neue',Helvetica,Arial,sans-serif;
+      --shadow:0 0 0 .5px var(--line),0 3px 8px #0000000a,0 0 20px #0000000d;
+      font:14px/22px var(--font); color:var(--text);
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --page: #141519; --surface: #202126; --soft: #26282f; --line: #383b44;
-        --text: #f2f3f6; --muted: #b4b8c4; --edge: #545965;
-        --red: #ff98a6; --tint: #40262f; --rose: #834351;
-        --green: #75dbb9; --mint: #1c3a33; --focus: #8cc0ff;
-        --blue: #96b9ff; --teal: #6fd9df; --gold: #ffc27d; --violet: #c0aaff;
-      }
+    * { box-sizing:border-box }
+    [hidden] { display:none !important }
+    body,h1,h2,h3,p { margin:0 }
+    body { background:var(--page);padding:clamp(24px,6vh,64px) 24px; }
+    .app { max-width:684px; margin:auto; padding:26px 32px 28px; background:var(--surface); border-radius:28px; box-shadow:var(--shadow) }
+    .embedded body { background:transparent; padding:0 }
+    .embedded .app { max-width:none; padding:0; box-shadow:none; background:none; border-radius:0 }
+    .embedded #back { display:none }
+    .modal .tools {margin-right:36px}
+    button,input,select { font:inherit;color:inherit;min-width:0 }
+    button,a,input[type=checkbox],select { cursor:pointer }
+    button,a,.actions,.check,.tools,header,.service,.identity,footer,.labelrow { display:flex;align-items:center;gap:8px }
+    button { background:transparent;justify-content:center; height:36px; padding:0 14px; border:1px solid var(--thin); border-radius:12px; transition:background-color .12s;white-space:nowrap }
+    button:hover:not(:disabled) { background:var(--hover) }
+    button:disabled { opacity:.45;cursor:wait }
+    button.primary { background:var(--brand); color:var(--on-brand);border-color:transparent }
+    button.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--brand) 82%,var(--surface)) }
+    button.danger { color:var(--error);border-color:transparent }
+    button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--error) 7%,transparent)}
+    a { display:inline-flex;gap:4px; color:var(--secondary);font-size:13px;text-decoration:none }
+    a:hover {color:var(--text);text-decoration:underline;text-underline-offset:3px}
+    :focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+    svg {display:block;flex:none}
+    .icon {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+    header { justify-content:space-between; gap:10px; margin-bottom:4px }
+    h1 { font-size:16px;line-height:24px;font-weight:500 }
+    h3,label {font-size:13px;font-weight:500}
+    p {color:var(--secondary);font-size:13px;line-height:20px;overflow-wrap:anywhere}
+    .tools {gap:12px}
+    .tools button {height:28px;width:28px;border:none;padding:0;border-radius:8px;color:var(--secondary)}
+    .tools svg {width:16px;height:16px}
+    .subtitle {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:14px;color:var(--muted);line-height:22px;margin-bottom:24px}
+    #count {font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+    #services {display:grid;gap:12px}
+    .row {min-width:0;border:1px solid var(--line);border-radius:var(--radius,20px);background:var(--surface);overflow:hidden}
+    .row.open {border-color:transparent;background:var(--soft)}
+    .service {width:100%;height:auto;min-height:54px; padding:12px 14px;gap:12px;justify-content:flex-start;text-align:left;white-space:normal;border:none;border-radius:inherit}
+    .service:focus-visible {outline-offset:-3px}
+    .service .tile {display:flex;align-items:center;align-self:flex-start;margin-top:2px;color:var(--text)}
+    .service .text {display:grid;gap:2px;min-width:0;flex:1}
+    .identity {font-size:14px;font-weight:500;gap:7px;line-height:22px;flex-wrap:wrap}
+    .caption {font-size:12px;line-height:18px;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+    .service .action {flex:none;display:flex;align-items:center;height:28px;font-size:13px;line-height:20px;border:1px solid var(--thin);border-radius:7px;padding:0 10px;white-space:nowrap;background:var(--surface);font-weight:400}
+    .service[aria-expanded=true] .action {background:none;border-color:transparent;color:var(--secondary);padding-right:0}
+    .service[aria-expanded=true]:hover {background:transparent}
+    .dot {display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--success)}
+    .state {font-size:12px;color:var(--secondary);font-weight:400;line-height:18px}
+    .editor {padding:0 16px 16px;min-width:0}
+    #detail {display:grid;gap:13px}
+    #detail .actions {justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:1px}
+    .step {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+    .step p {max-width:100%}
+    .step a {font-size:12px;color:var(--focus);line-height:18px}
+    .step .icon {width:14px;height:14px}
+    .step h3 {flex:0 0 100%}
+    .field {display:grid;gap:6px;min-width:0}
+    .field label {font-size:12px;line-height:18px;color:var(--secondary)}
+    input:not([type=checkbox]),select {width:100%;background:var(--input);border:1px solid var(--line);border-radius:12px;height:36px;padding:0 10px;outline:none}
+    input:not([type=checkbox]):focus,select:focus {border-color:var(--focus)}
+    input::placeholder {color:var(--muted)}
+    .check {font-weight:400;font-size:14px;cursor:pointer}
+    input[type=checkbox] {width:16px;height:16px;margin:0;accent-color:var(--brand)}
+    .hint,#notice,#error {font-size:12px;line-height:18px;overflow-wrap:anywhere}
+    #notice:not(:empty),#error:not(:empty){margin-top:12px}
+    #notice {color:var(--secondary)}#error {color:var(--error)}
+    footer {margin-top:24px;align-items:flex-start;gap:8px;color:var(--muted)}
+    footer .icon {width:15px;height:15px;margin-top:2px}
+    footer p {font-size:12px;line-height:19px;color:inherit}
+    footer strong {font-weight:500;color:var(--secondary);margin-right:8px}
+    @media (max-width:700px) {
+      body {padding:20px 18px;background:var(--surface)}
+      .app {padding:0;border-radius:0;box-shadow:none}
     }
-    * { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-    body, h1, h2, h3, p { margin: 0; }
-    body { background: var(--page); color: var(--text); padding: clamp(16px, 8vh, 96px) 20px; }
-    button, input, select { font: inherit; color: inherit; }
-    button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-    button, a, label[for], select { cursor: pointer; }
-    button, a, .line, .brand, .badge, .check { display: inline-flex; align-items: center; gap: 8px; }
-    button {
-      background: var(--surface); border: 1px solid var(--edge); border-radius: 9px;
-      padding: 8px 15px; min-height: 40px; justify-content: center; font-weight: 550;
+    @media (max-width:450px) {
+      .subtitle {font-size:13px;margin-bottom:18px}
+      .service {gap:10px;padding:12px}
+      .service .action {height:32px}
+      .editor {padding:0 12px 14px}
+      input:not([type=checkbox]),select {font-size:16px;height:40px}
+      input::placeholder {font-size:14px}
+      .tools {gap:6px}
+      .service .tile {margin-top:3px}
+      .actions button {padding:0 11px}
     }
-    button:hover { background: var(--soft); border-color: var(--muted); }
-    button:disabled { cursor: wait; opacity: .62; }
-    button.primary { background: #a62036; border-color: #a62036; color: white; padding-inline: 19px; }
-    button.primary:hover { background: #89172a; border-color: #89172a; }
-    button.danger { border-color: var(--rose); color: var(--red); }
-    button.danger:hover { background: var(--tint); }
-    a { font-weight: 550; color: var(--red); text-decoration: none; gap: 4px; }
-    a:hover { text-decoration: underline; text-underline-offset: 4px; }
-    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
-    svg { display: block; flex: none; }
-    .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-    .app {
-      max-width: 980px; margin: auto; background: var(--surface); border: 1px solid var(--line);
-      border-radius: 20px; box-shadow: 0 16px 50px #17233c0d, 0 2px 5px #17233c06; overflow: hidden;
-    }
-    .embedded body { padding: 0; }
-    .embedded .app { border: 0; border-radius: 0; box-shadow: none; max-width: none; min-height: 100dvh; display: flex; flex-direction: column; }
-    .embedded #back { display: none; }
-    header {
-      display: flex; align-items: center; justify-content: space-between; position: relative;
-      padding: 21px 32px; border-bottom: 1px solid var(--line); isolation: isolate;
-      background: linear-gradient(108deg, var(--tint), var(--surface) 62%);
-    }
-    .gate { position: absolute; z-index: -1; bottom: 0; width: 355px; height: auto; color: var(--red); opacity: .19; left: 48%; transform: translateX(-50%); }
-    .brand { color: var(--red); font-size: 12px; font-weight: 600; letter-spacing: .1em; gap: 10px; }
-    .brand strong { font: bold 16px/1 Georgia, serif; border-right: 1px solid var(--rose); padding-right: 10px; }
-    h1, h2 { font-weight: 680; line-height: 1.3; }
-    h1 { font-size: 26px; margin-top: 5px; letter-spacing: .03em; }
-    h2 { font-size: 23px; }
-    h3, label, .label { font-size: 14px; font-weight: 620; }
-    .tools, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .tools { gap: 18px; font-size: 13px; }
-    .tools a { color: var(--muted); }
-    .tools button { padding: 7px 13px; min-height: 36px; border-color: var(--line); }
-    .tools svg, a svg.icon { width: 16px; height: 16px; }
-    .layout { display: grid; grid-template-columns: 29% minmax(0,1fr); flex: 1; min-height: 444px; }
-    nav { padding: 26px 18px; background: var(--soft); border-right: 1px solid var(--line); }
-    .nav-title { display: flex; justify-content: space-between; align-items: center; margin: 0 7px 15px; font-size: 13px; font-weight: 600; }
-    #count { color: var(--muted); font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
-    #services { display: grid; gap: 6px; }
-    .service { width: 100%; background: none; justify-content: flex-start; border-color: transparent; padding: 12px; gap: 11px; border-radius: 12px; }
-    .service:hover { background: var(--surface); border-color: var(--line); }
-    .service[aria-pressed=true] { background: var(--surface); border-color: var(--rose); box-shadow: 0 2px 6px #7e1a2509; color: var(--red); }
-    .service .tile { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); }
-    .tile .icon { width: 21px; height: 21px; }
-    [data-service=canvas] .tile { color: var(--red); }
-    [data-service=jcourse] .tile { color: var(--blue); }
-    [data-service=shuiyuan] .tile { color: var(--teal); }
-    [data-service=mail] .tile { color: var(--gold); }
-    [data-service=campus] .tile { color: var(--violet); }
-    .state, .badge { font-size: 12px; color: var(--muted); font-weight: 450; white-space: nowrap; }
-    .state { margin-left: auto; }
-    .state.on, .badge.on { color: var(--green); }
-    .badge { padding: 3px 9px; border-radius: 20px; background: var(--soft); gap: 6px; }
-    .badge::before { content: ''; background: currentColor; width: 6px; height: 6px; border-radius: 50%; }
-    .badge.on, #notice:not(:empty) { background: var(--mint); color: var(--green); }
-    main { padding: 30px clamp(24px,4.4vw,48px); min-width: 0; overflow-wrap: anywhere; }
-    .line { gap: 12px; flex-wrap: wrap; }
-    p { color: var(--muted); font-size: 13px; line-height: 1.75; }
-    .lead { margin-top: 7px; font-size: 14px; }
-    #detail { border-top: 1px solid var(--line); margin-top: 21px; padding-top: 23px; }
-    #detail > * + * { margin-top: 18px; }
-    #detail p + p, #detail h3 + p { margin-top: 6px; }
-    .step { display: grid; grid-template-columns: 23px 1fr; column-gap: 10px; align-items: start; }
-    .number { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tint); color: var(--red); font-weight: 650; font-size: 12px; }
-    .step a { margin-top: 8px; }
-    .field { display: grid; gap: 8px; }
-    input:not([type=checkbox]), select {
-      display: block; min-width: 0; width: 100%; min-height: 44px; padding: 9px 13px; background: var(--surface);
-      border: 1px solid var(--edge); border-radius: 9px; font-size: 15px;
-    }
-    input::placeholder { color: var(--muted); font-size: 14px; }
-    input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: #a62036; }
-    .check { font-weight: 500; }
-    .hint { background: var(--soft); border-radius: 10px; padding: 13px 16px; }
-    #detail .actions { margin-top: 22px; }
-    #notice:not(:empty), #error:not(:empty) { padding: 10px 14px; margin-top: 18px; border-radius: 9px; font-size: 13px; }
-    #error:not(:empty) { background: var(--tint); color: var(--red); }
-    #notice.pending:not(:empty) { background: var(--soft); color: var(--muted); }
-    footer { border-top: 1px solid var(--line); display: flex; gap: 12px; padding: 17px 30px; align-items: flex-start; }
-    footer .icon { color: var(--muted); margin-top: 2px; width: 20px; height: 20px; }
-    footer strong { font-weight: 600; color: var(--text); margin-right: 10px; }
-    footer p { font-size: 12px; }
-    footer p:first-child { font-size: 13px; }
-    @media (max-width: 850px) {
-      .layout { grid-template-columns: 225px minmax(0,1fr); }
-      nav { padding-inline: 12px; }
-      .service { padding-inline: 8px; gap: 7px; }
-      .gate { width: 260px; left: 46%; }
-      main { padding-inline: 24px; }
-    }
-    @media (max-width: 670px) {
-      body { padding: 0; }
-      .app { border: 0; border-radius: 0; box-shadow: none; min-height: 100dvh; }
-      header { padding: 16px 18px; }
-      .brand { font-size: 11px; gap: 6px; }
-      .brand strong { font-size: 14px; padding-right: 6px; }
-      .gate { display: none; }
-      h1 { font-size: 22px; margin-top: 3px; }
-      h2 { font-size: 20px; }
-      .tools { gap: 10px; }
-      .tools button { padding: 9px; }
-      .tools button span { display: none; }
-      .layout { display: block; min-height: 0; }
-      nav { padding: 14px 16px 16px; border-right: none; border-bottom: 1px solid var(--line); }
-      .nav-title { margin: 0 0 9px; }
-      #services { grid-template-columns: repeat(6,minmax(0,1fr)); }
-      .service { grid-column: span 2; font-size: 13px; justify-content: center; border: 1px solid var(--line); padding: 8px 1px; gap: 5px; border-radius: 8px; }
-      .service:nth-child(n+4) { grid-column: span 3; }
-      .service .tile { width: 17px; height: 17px; background: none; }
-      .tile .icon { width: 17px; height: 17px; }
-      .state { font-size: 0; margin: 0; display: none; }
-      .state.on { display: block; background: currentColor; height: 6px; width: 6px; border-radius: 50%; }
-      .service[aria-pressed=true] { background: var(--tint); }
-      main { padding: 20px 18px; }
-      #detail { margin-top: 14px; padding-top: 16px; }
-      input:not([type=checkbox]), select { font-size: 16px; }
-      footer { padding: 14px 18px; gap: 8px; }
-      footer p + p { margin-top: 4px; }
-    }
-    @media (max-width: 345px) { .service .tile { display: none; } .tools { gap: 5px; } }
   </style>
 </head>
 <body>
-  <svg width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <svg width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute">
     <defs>
-      <symbol id="canvas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 5.5v.8m0 11.4v.8M5.5 12h.8m11.4 0h.8M7.4 7.4l.6.6m8 8 .6.6m0-9.2L16 8m-8 8-.6.6"/></symbol>
+      <symbol id="canvas" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="14" rx="2.5"/><path d="M8 21h8m-4-3.5V21M7 13l3-3 3 2 4-5"/></symbol>
       <symbol id="jcourse" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M5.5 9l3 .4m7 0 3-.4"/></symbol>
       <symbol id="shuiyuan" viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 1 4 6.5L3 21l1.2-4.5Q3 15 3 13Z"/><path d="M6.5 12q2.7-4 5.5 0t5.5 0"/></symbol>
       <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 7 9 6 9-6"/></symbol>
@@ -175,58 +121,68 @@
   </svg>
   <div class="app">
     <header>
-      <svg class="gate" aria-hidden="true" viewBox="0 0 390 106" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.2">
-        <g id="wing">
-          <path d="M8 101h142m-125 0V77h43m-49 0v-4h52m-39 7v18m8-18v18m8-18v18m8-18v18M24 95h43M24 81h43"/>
-          <path d="M61 101v-5h4V55h-3v-4h-3v-3l12-5 5-6 5 6 12 5v3h-3v4h-3v41h4v5M61 48h32m-31 4h28M65 56h22M65 92h22m-17-2V60h12v30z"/>
-          <path d="M87 70h53V56H87M87 60h53M87 65h53M91 96V81a21 21 0 0 1 42 0v15m-37 5V81a16 16 0 1 1 32 0v20M87 96h9m32 0h12M96 85h32m-26 0v16m7-16v16m7-16v16m7-16v16"/>
-          <path d="M129 101v-5h4V35h-4v-4h-3v-4l13-6 7-9 7 9 13 6v4h-3v4h-4v61h4v5M126 27h40m-37 4h34m-30 5h26m-26 54h26m-26 6h26m-20-55h14v44h-14z"/>
-        </g>
-        <use href="#wing" transform="translate(390 0) scale(-1 1)"/>
-        <path d="M159 24h72m-72 6h72m-72 16h72m-72 5h72m-65-27 12-7 7 1 10-8 10 8 7-1 12 7M159 101V82a36 36 0 0 1 72 0v19m-66 0V82a30 30 0 0 1 60 0v19M165 82h60m-54 0v19m8-19v19m8-19v19m8-19v19m8-19v19m8-19v19m8-19v19M128 101h134m-243 3h352"/>
-        <text x="195" y="41" font-size="8" letter-spacing="2" text-anchor="middle" fill="currentColor" stroke="none">上海交通大学</text>
-      </svg>
-      <div><div class="brand"><strong>SJTU</strong>上海交通大学</div><h1>账号管理</h1></div>
+      <h1>交大账号</h1>
       <div class="tools">
         <a id="back" href="/"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>返回 dsh</a>
-        <button id="refresh" type="button" aria-label="刷新状态"><svg class="icon" aria-hidden="true"><use href="#refresh-icon"/></svg><span>刷新状态</span></button>
+        <button id="refresh" type="button" aria-label="刷新状态" title="刷新状态"><svg class="icon" aria-hidden="true"><use href="#refresh-icon"/></svg></button>
       </div>
     </header>
-    <div class="layout">
-      <nav aria-label="校园服务">
-        <div class="nav-title">校园服务<span id="count"></span></div>
-        <div id="services"></div>
-      </nav>
-      <main>
-        <div class="line"><h2 id="title" tabindex="-1">读取账号状态</h2><span id="badge" class="badge" hidden></span></div>
-        <p class="lead" id="lead"></p>
-        <div id="detail" hidden></div>
-        <div id="notice" role="status"></div>
-        <div id="error" role="alert"></div>
-        <noscript>请启用 JavaScript 后重新打开账号管理。</noscript>
-      </main>
-    </div>
+    <p class="subtitle">连接后，即可在对话中使用校园服务。<span id="count"></span></p>
+    <main id="services" aria-label="校园服务"></main>
+    <div id="editor" class="editor" hidden><div id="detail"></div><div id="notice" role="status"></div><div id="error" role="alert"></div></div>
+    <div id="load" role="status">正在读取账号状态…</div>
+    <noscript>请启用 JavaScript 后重新打开账号管理。</noscript>
     <footer>
       <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
-      <div>
-        <p id="storage" hidden><strong id="storage-title"></strong><span id="storage-info"></span></p>
-        <p>凭据会提交给当前 dsh 服务器。请仅在可信的个人实例中连接，勿将凭据发到对话中。</p>
+      <div><p id="storage" hidden><strong id="storage-title"></strong><span id="storage-info"></span></p>
+        <p>凭据仅提交给当前 dsh 服务器，请勿发送到对话中。</p>
       </div>
     </footer>
   </div>
   <script>
     'use strict';
-    if (window.self !== window.top) document.documentElement.classList.add('embedded');
+    const root = document.documentElement;
+    const frame = window.frameElement;
+    if (frame && frame.ownerDocument.body) {
+      root.classList.add('embedded');
+      root.classList.toggle('modal',frame.hasAttribute('data-sjtu-dialog'));
+      addEventListener('keydown', event=>{
+        if(event.key==='Escape' && !event.isComposing){
+          if(selected)selectService(selected);
+          else if(frame.hasAttribute('data-sjtu-dialog'))frame.closest('dialog')?.close();
+          else parent.document.dispatchEvent(new parent.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        }
+      });
+      const host = frame.ownerDocument.body;
+      const syncTheme = () => {
+        const css = parent.getComputedStyle(host);
+        const tokens = {surface:'bg-layer-2', input:'bg-layer-1', text:'label-primary', secondary:'label-secondary', muted:'label-tertiary', line:'settings-card-stroke',thin:'border-l3',soft:'bg-module-platform',hover:'interactive-bg-hover',brand:'button-primary-fill','on-brand':'label-primary-foreground',focus:'state-business-primary',error:'state-error-primary',success:'state-success-primary'};
+        for (const [key, name] of Object.entries(tokens)) {
+          const value = css.getPropertyValue('--dsw-alias-' + name);
+          if (value) root.style.setProperty('--' + key, value);
+        }
+        root.style.setProperty('--font', css.fontFamily);
+        root.style.setProperty('--radius', css.getPropertyValue('--dsw-radius-xl') || '20px');
+        root.style.colorScheme = host.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
+      };
+      syncTheme();
+      const theme = new MutationObserver(syncTheme);
+      theme.observe(host,{attributes:true,attributeFilter:['style','data-ds-dark-theme']});
+      const size = new ResizeObserver(()=> {frame.style.height = Math.ceil(document.body.getBoundingClientRect().height) + 'px'});
+      size.observe(document.body);
+      window.addEventListener('pagehide',()=>{theme.disconnect();size.disconnect()},{once:true});
+    }
     const $ = id => document.getElementById(id);
     const catalog = {
-      canvas: { name: 'Canvas', description: '查看课程公告，跟踪作业截止时间与提交状态，检索课程资料。' },
-      jcourse: { name: 'jCourse', description: '搜索课程和教师，查看选课社区的评价、积分与个人修读记录。' },
-      shuiyuan: { name: '水源社区', description: '搜索主题，阅读帖子与回复。按需授权回复、私信和点赞。' },
-      mail: { name: '交大邮箱', description: '搜索邮件、阅读正文、下载附件，或准备待审阅的邮件草稿。' },
-      campus: { name: '校园统一登录', description: '通过 jAccount 访问教务系统、研究生系统、课堂视频和交大云盘。' },
+      canvas: { name: 'Canvas', description: '课程资料、公告和作业截止时间' },
+      jcourse: { name: 'jCourse', description: '选课社区、教师评价和修读记录' },
+      shuiyuan: { name: '水源社区', description: '浏览话题、回复和私信' },
+      mail: { name: '交大邮箱', description: '查收邮件、下载附件和准备草稿' },
+      campus: { name: '校园统一登录', description: '教务网、研究生系统、课堂视频和交大云盘' },
     };
     const sites = { teaching: '教学信息服务网', graduate: '研究生系统', classroom: '课堂视频', pan: '交大云盘' };
-    let state, grant, busy = false, selected = 'canvas', mode = 'view';
+    let state, grant, busy = false, selected = null, mode = 'view';
+    const editor = $('editor');
     const detail = $('detail');
 
     function node(tag, text, className) {
@@ -259,24 +215,18 @@
       a.append(icon('out'));
       return a;
     }
-    function step(n, heading, description, action) {
+    function step(heading, description, action) {
       const row = node('div', '', 'step');
-      const body = node('div');
-      body.append(node('h3', heading), node('p', description));
-      if (action) body.append(action);
-      row.append(node('span', n, 'number'), body);
+      if (!action) row.append(node('h3', heading));
+      row.append(node('p',description));
+      if (action) row.append(action);
       detail.append(row);
     }
     function field(id, label, placeholder, type = 'password') {
       const box = node('div', '', 'field');
       const caption = node('label', label);
       caption.htmlFor = id;
-      if (id === 'token') {
-        const number = node('span', '2', 'number');
-        number.setAttribute('aria-hidden', 'true');
-        caption.prepend(number);
-        caption.classList.add('line');
-      }
+
       const input = node('input');
       input.id = id;
       input.type = type;
@@ -295,38 +245,50 @@
       detail.append(row);
     }
     function renderList() {
+      $('services').after(editor);
+      editor.hidden = !selected;
       $('services').replaceChildren();
       let count = 0;
       for (const [key, item] of Object.entries(catalog)) {
         const { configured, managed } = state.services[key];
         if (configured) count++;
         const status = managed ? '已托管' : configured ? '已连接' : '未连接';
+        const open = key === selected;
+        const row = node('section','',open ? 'row open' : 'row');
         const tab = node('button', '', 'service');
         tab.type = 'button';
         tab.dataset.service = key;
-        tab.setAttribute('aria-label', item.name + '，' + status);
-        tab.setAttribute('aria-pressed', String(key === selected));
-        tab.setAttribute('aria-controls', 'detail');
+        const action = open ? '收起' : managed ? '查看' : configured ? '管理' : key === 'campus' && !state.desktop ? '了解详情' : '连接';
+        tab.setAttribute('aria-label', `${item.name}，${status}，${action}`);
+        tab.setAttribute('aria-expanded', String(open));
+        if (open) tab.setAttribute('aria-controls', 'editor');
         const tile = node('span', '', 'tile');
         tile.append(icon(key));
-        tab.append(tile, node('span', item.name), node('span', status, configured ? 'state on' : 'state'));
+        const text = node('span', '', 'text');
+        const identity = node('span', item.name, 'identity');
+        if(configured) identity.append(node('span','','dot'));
+        if(managed || configured) identity.append(node('span',status,'state'));
+        text.append(identity, node('span',item.description,'caption'));
+        tab.append(tile, text, node('span',action,'action'));
         tab.onclick = () => selectService(key);
-        $('services').append(tab);
+        row.append(tab);
+        if(open) row.append(editor);
+        $('services').append(row);
       }
       $('count').textContent = `已连接 ${count} / ${Object.keys(catalog).length}`;
       const memory = state.storage === 'memory';
       $('storage').hidden = false;
-      $('storage-title').textContent = memory ? '仅存于进程内存' : '本机加密存储';
-      $('storage-info').textContent = memory ? '凭据仅保留在 dsh 进程中，重启后清空。此页不在浏览器中保存凭据。' : '凭据加密保存在运行 dsh 的电脑上，密钥由系统钥匙串保管。';
+      $('storage-title').textContent = memory ? '临时凭据' : '加密存储';
+      $('storage-info').textContent = memory ? '凭据保存在内存中，服务重启后需重新连接。' : '凭据在本机加密保存，密钥由系统钥匙串保管。';
     }
     function renderEditor() {
       if (selected === 'canvas' || selected === 'jcourse') {
         if (selected === 'canvas') {
-          step(1, '创建访问令牌', '在个人设置的「已批准的集成」中生成新令牌，复制后回到此页。',
+          step('创建访问令牌', '在个人设置的「已批准的集成」中生成新令牌，复制后回到此页。',
             link('打开 Canvas 设置', 'https://oc.sjtu.edu.cn/profile/settings'));
           field('token', '访问令牌', '粘贴 Canvas 访问令牌');
         } else {
-          step(1, '获取 API Key', '登录选课社区，在 API Key 页面生成并复制密钥。',
+          step('获取 API Key', '登录选课社区，在 API Key 页面生成并复制密钥。',
             link('打开 jCourse 密钥页', 'https://course.sjtu.plus/api-key'));
           field('token', 'API Key', '粘贴 jCourse API Key');
         }
@@ -336,7 +298,7 @@
         detail.append(node('p', '当前 dsh 服务器会收到邮箱地址和密码，并通过 IMAP 连接交大邮箱进行验证。', 'hint'));
       } else if (selected === 'shuiyuan') {
         if (grant) {
-          step(1, grant.write ? '授权读取和写入' : '授权只读访问', '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。', link('前往水源授权', grant.url));
+          step(grant.write ? '授权读取和写入' : '授权只读访问', '请在 5 分钟内打开授权页确认权限，并复制页面显示的完整密文。', link('前往水源授权', grant.url));
           field('payload', '授权密文', '粘贴本次水源授权返回的密文');
         } else {
           const check = node('input');
@@ -349,8 +311,8 @@
             node('p', '默认只读。生成链接后，前往水源确认授权，再将授权密文粘贴回本页。', 'hint'));
         }
       } else if (grant) {
-        step(1, '在独立浏览器中登录' + sites[grant.site], '请在 5 分钟内，在运行 dsh 的电脑上完成学校登录和二次验证。');
-        step(2, '保留登录后的页面', grant.site === 'classroom' ? '进入 Canvas 课程的「课堂视频」，看到回放列表后回到这里确认保存。' : '看到自己的目标站点页面后，回到这里确认保存本次校园会话。');
+        step('在独立浏览器中登录' + sites[grant.site], '请在 5 分钟内，在运行 dsh 的电脑上完成学校登录和二次验证。');
+        step('保留登录后的页面', grant.site === 'classroom' ? '进入 Canvas 课程的「课堂视频」，看到回放列表后回到这里确认保存。' : '看到自己的目标站点页面后，回到这里确认保存本次校园会话。');
       } else {
         const label = node('label', '登录站点');
         label.htmlFor = 'site';
@@ -363,23 +325,18 @@
       }
       const start = !grant && (selected === 'shuiyuan' || selected === 'campus');
       const label = start ? (selected === 'campus' ? '打开登录窗口' : '生成授权链接') : selected === 'campus' ? '已完成登录，保存会话' : '验证并连接';
-      const buttons = [button(start ? 'start' : 'connect', label, 'primary')];
-      if (mode === 'edit' || grant) buttons.push(button('cancel', grant ? '取消授权' : '取消'));
+      const buttons = [button('cancel', grant ? '取消授权' : '取消'),button(start ? 'start' : 'connect', label, 'primary')];
       actions(...buttons);
     }
     function render() {
       renderList();
-      const { configured, managed } = state.services[selected];
-      const { name, description } = catalog[selected];
-      const campus = selected === 'campus';
-      $('title').textContent = name;
-      $('lead').textContent = description;
-      $('badge').hidden = false;
-      $('badge').classList.toggle('on', configured);
-      $('badge').textContent = managed ? '环境变量托管' : configured ? '已连接' : '未连接';
+      $('load').hidden=true;
       detail.replaceChildren();
-      detail.hidden = false;
       $('refresh').disabled = !!grant;
+      if(!selected) return;
+      const { configured, managed } = state.services[selected];
+      const { name } = catalog[selected];
+      const campus = selected === 'campus';
       if (mode === 'disconnect') {
         detail.append(node('h3', `确认断开${name}的连接？`), node('p', campus
           ? '这将移除所有校园站点共用的登录会话。已缓存的数据和已下载的文件会保留。'
@@ -453,12 +410,12 @@
         } else {
           reset();
         }
-        if (next) selected = next;
+        if (next !== undefined) selected = next;
         state = result;
         render();
         const messages = { connect: '已连接。', verify: '连接验证通过。', disconnect: '已断开连接。', cancel: '已取消授权。' };
         $('notice').textContent = next ? '' : result.message || messages[body.action] || '';
-        if (body.action !== 'status') $('title').focus({ preventScroll: true });
+        if (body.action !== 'status') focusService(selected || body.service);
       } catch {
         $('error').textContent = '无法读取服务器响应。请检查 dsh 登录状态和网络连接，然后重试。';
       } finally {
@@ -467,11 +424,13 @@
           if (body.action === 'cancel') {
             // An expired or superseded grant must not block navigation.
             reset();
-            if (next) selected = next;
+            if (next !== undefined) selected = next;
             render();
           }
-          if (!state) $('title').textContent = '无法读取账号状态';
-          $('error').scrollIntoView({ block: 'nearest' });
+          if (!selected) {
+            $('load').textContent = $('error').textContent;
+            $('load').hidden=false;
+          } else $('error').scrollIntoView({block:'nearest'});
         }
         $('notice').classList.remove('pending');
         for (const control of controls) control.disabled = false;
@@ -479,14 +438,22 @@
         busy = false;
       }
     }
+    function focusService(key) {
+      const tab=document.querySelector(`[data-service="${key}"]`);
+      tab?.focus({preventScroll:true});
+      const row=tab?.parentElement;
+      if(row) requestAnimationFrame(()=>row.scrollIntoView({block:'nearest'}));
+    }
     function selectService(key) {
-      if (busy || key === selected) return;
-      if (grant) return request({ action: 'cancel', service: selected, flow: grant.flow }, key);
+      if (busy) return;
+      const next = key === selected ? null : key;
+      if (grant) return request({ action: 'cancel', service: selected, flow: grant.flow }, next);
       clearMessages();
+      clearInputs();
       reset();
-      selected = key;
+      selected = next;
       render();
-      document.querySelector(`[data-service="${key}"]`).focus({ preventScroll: true });
+      focusService(key);
     }
     function readField(id) {
       const input = $(id);
@@ -500,6 +467,7 @@
       const action = event.target.closest('button')?.dataset.action;
       if (!action || busy) return;
       clearMessages();
+      if (action === 'cancel' && !grant && mode==='view') return selectService(selected);
       if (action === 'edit' || action === 'remove' || (action === 'cancel' && !grant)) {
         mode = action === 'edit' ? 'edit' : action === 'remove' ? 'disconnect' : 'view';
         render();
@@ -526,6 +494,12 @@
       request(body);
     });
     $('refresh').onclick = () => request({ action: 'status' });
+    detail.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.target.matches('input:not([type=checkbox])') && !event.isComposing) {
+        event.preventDefault();
+        detail.querySelector('[data-action=connect]')?.click();
+      }
+    });
     window.addEventListener('pagehide', () => {
       clearInputs();
       if (grant && !busy) post({ action: 'cancel', service: selected, flow: grant.flow }, true).catch(() => {});

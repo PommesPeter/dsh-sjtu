@@ -76,6 +76,6 @@ Special thanks to the authors and contributors of [Dela](https://github.com/Chan
 
 ---
 
-[Repository](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE) · [Attribution](https://github.com/PommesPeter/dsh-sjtu/blob/main/NOTICE.md)
+[Repository](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE)
 
 Community maintained. This project is not affiliated with Shanghai Jiao Tong University or DeepSeek.

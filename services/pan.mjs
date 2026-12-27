@@ -1,4 +1,4 @@
-// Adapted from Dela src/sjtu/pan/main/api.ts, GPL-3.0-or-later. See NOTICE.md.
+// Adapted from Dela src/sjtu/pan/main/api.ts, GPL-3.0-or-later.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';

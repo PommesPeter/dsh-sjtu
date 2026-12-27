@@ -72,10 +72,10 @@ https://github.com/PommesPeter/dsh-sjtu
 
 感谢 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 团队开源插件框架，提供工具调用、技能加载和用户审批机制。
 
-特别感谢 [Dela](https://github.com/Chang-Yo/Dela) 的作者和贡献者开源交大校园服务的实现。我们在此基础上移植并改写了校园登录、课表查询、课堂回放等功能。
+特别感谢 [Dela](https://github.com/Chang-Yo/Dela) 的作者和贡献者开源交大校园服务的实现。
 
 ---
 
-[项目仓库](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE) · [来源说明](https://github.com/PommesPeter/dsh-sjtu/blob/main/NOTICE.md)
+[项目仓库](https://github.com/PommesPeter/dsh-sjtu) · [GPL-3.0-or-later](https://github.com/PommesPeter/dsh-sjtu/blob/main/LICENSE)
 
 本项目由社区维护，与上海交通大学及 DeepSeek 无官方隶属关系。

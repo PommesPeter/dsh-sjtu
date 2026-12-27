@@ -25,7 +25,6 @@
     "docs/images/*.png",
     "services",
     "cordis.patch.yml",
-    "NOTICE.md",
     "test"
   ],
   "keywords": [

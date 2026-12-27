@@ -1,3 +1,5 @@
+// SJTU integrations adapted for DSH on 2026-12-22 from https://github.com/Chang-Yo/Dela (0594b35).
+// Original code copyright its authors and contributors. GPL-3.0-or-later, see LICENSE.
 import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools';
 import { HarnessError } from '@deepseek-ai/dsh-error';
 import canvas, { cachedAssignments, cachedAssignmentsState } from './services/canvas.mjs';

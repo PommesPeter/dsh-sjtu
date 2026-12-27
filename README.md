@@ -1,6 +1,6 @@
 # dsh-sjtu
 
-[English](https://github.com/PommesPeter/dsh-sjtu/blob/main/README.en.md) · [下载安装包](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [配置与开发指南](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.md)
+[English](README.en.md) · [下载安装包](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [图文使用指南](docs/guide.md)
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里使用上海交通大学的校园服务，查课表、看作业、找课堂回放。
 
@@ -10,19 +10,21 @@
 
 ## 快速开始
 
-在 DeepSeek Harness 中打开 **插件 → 添加插件 → 安装第三方插件**，粘贴以下仓库地址。
+在 DeepSeek Harness 中点 **插件 → 添加插件**，粘贴以下仓库地址。也可以按图从下拉菜单选择 **安装第三方插件**。
+
+![从侧栏打开插件，点击添加插件旁的箭头，选择安装第三方插件](docs/images/zh-install.png)
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
 ```
 
-也可以直接选择下载好的 `.tgz` 文件。Web 版支持[命令行安装](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.md#安装)。
+也可以直接选择下载好的 `.tgz` 文件。Web 版支持[命令行安装](docs/guide.md#web-命令行)。
 
 安装后，在对话框输入 `/sjtu` 查看命令列表。试试 `/sjtu news 考试`，从最新一页教务通知中筛出与考试有关的消息。
 
 ## 连接账号
 
-输入 `/sjtu login`，或打开 **设置 → 交大账号**。请在账号面板或学校登录页填写凭据，不要把密码、令牌或 Cookie 发到对话里。
+输入 `/sjtu login`，或打开 **设置 → 交大账号**，按[账号连接图解](docs/guide.md#账号与邮件)选择服务。请在账号面板或学校登录页填写凭据，不要把密码、令牌或 Cookie 发到对话里。
 
 | 想做的事 | 需要连接 |
 | --- | --- |
@@ -62,7 +64,7 @@ https://github.com/PommesPeter/dsh-sjtu
 ## 数据与权限
 
 - 模型修改线上数据、变更个人待办或导出到指定目录时，**每次都需要你批准**。jCourse 上的记录不影响学校的正式选退课。
-- 模型**只能保存邮件草稿**。发送前需要你在[本机终端](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.md#发送邮件)核对收件人、正文和附件并确认。
+- 模型**只能保存邮件草稿**。发送前需要你在[本机终端](docs/guide.md#发送邮件)核对收件人、正文和附件并确认。
 - 凭据默认加密保存。课表和 Canvas 缓存按账号区分，**个人待办、下载和草稿**在同一系统用户下共享。断开账号不会删除这些文件。
 - 模型服务商可能收到对话中的课程和邮件内容。请只在可信的个人实例上使用。
 

@@ -1,20 +1,36 @@
-# dsh-sjtu configuration and development
+# dsh-sjtu user and developer guide
 
 [Back to the README](../README.en.md) · [简体中文](guide.md)
+
+[Installation](#installation) · [First steps](#first-steps) · [Connect accounts](#accounts-and-mail) · [Syncing](#syncing-and-querying) · [File references](#file-references) · [Troubleshooting](#troubleshooting)
 
 ## Installation
 
 The plugin supports DeepSeek Harness (DSH) `>=0.3.0-rc.4 <0.4.0`. For the CLI and development, use Node.js `^24.22.3 || >=26.13.1`. Desktop includes its own runtime.
 
-### Desktop and Web
+### Install from the Plugins page
 
-Open **Plugins → Add plugin → Install a third-party plugin**. Choose one installation source.
+The screenshots show DSH Web in English. The file picker may look different on Desktop.
 
-- [Download the release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) and select the local `.tgz` file.
-- Enter `https://github.com/PommesPeter/dsh-sjtu` or select a local checkout.
-- For private repositories, the computer running DSH needs read access. Alternatively, download the archive on a device with access and transfer it to the DSH computer.
+**Open the installer.** Select **① Plugins** in the sidebar, click the arrow **②** next to **Add plugin**, then choose **③ Install a third-party plugin**. Clicking **Add plugin** directly also opens the installer.
 
-Open **Plugins → SJTU Campus Services** and check that the component is running. If the plugin page has no update button, uninstall the old plugin and install the new package. Keep your personal data in `~/.dsh-sjtu/`.
+![The Plugins sidebar entry, the arrow beside Add plugin and the Install a third-party plugin menu item](images/en-install.png)
+
+**Choose a source.** Paste the repository URL below into **① Package name or address**. Check that you trust the source, then click **② Install**.
+
+```text
+https://github.com/PommesPeter/dsh-sjtu
+```
+
+<img src="images/en-source.png" width="620" alt="The Add plugin dialog with the repository URL entered and the Install button highlighted">
+
+If the DSH computer cannot access the repository, [download the release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) on a device that has access and transfer the `.tgz` file to the DSH computer. Select the local archive on Desktop or use the Web CLI below.
+
+**Check the installation.** Scroll down to **Installed plugins** and find **SJTU Campus Services**. The switch on the right should be on. Click the plugin name to check that the component is running.
+
+![SJTU Campus Services under Installed plugins with the switch turned on](images/en-enabled.png)
+
+When upgrading, if there is no update button, uninstall the old plugin and install the new package. Keep your personal data in `~/.dsh-sjtu/`.
 
 ### Web CLI
 
@@ -27,11 +43,47 @@ dsh web
 
 To pin a release, append `#` and a release tag to the repository name. You can also supply an absolute path to an archive or local checkout. For a custom profile, replace `web` with its name.
 
-Enter `/sjtu` in DSH to check that the command loaded. To remove the plugin from the Web profile, run `dsh plugin --profile web remove dsh-sjtu`.
+To remove the plugin from the Web profile, run `dsh plugin --profile web remove dsh-sjtu`.
+
+## First steps
+
+Type `/sjtu` in a new chat, select **sjtu** under **Commands**, then press Enter. The command list below confirms that the plugin loaded. Click **SJTU Accounts** in the upper right to connect a service.
+
+<img src="images/en-commands.png" width="640" alt="The command list after running /sjtu, with an arrow pointing to SJTU Accounts">
+
+### Try a local task without signing in
+
+1. Send `/sjtu add Submit the course report by Friday`. Close the confirmation after the task is added.
+2. Send `/sjtu todos` and check that the task appears.
+3. To remove the example, copy the full ID on the right and replace `<uuid>` in `/sjtu remove <uuid>` with it.
+
+![Adding a personal task in the composer and finding it with its ID in the /sjtu todos result](images/en-todos.png)
+
+These commands run locally without using model tokens. “By Friday” is part of the title and does not schedule a reminder.
 
 ## Accounts and mail
 
-`/sjtu status` reports whether credentials are configured locally. To verify that authorization still works, use **Settings → SJTU Accounts** to verify the service or sign in to jAccount again.
+Enter `/sjtu login` or open **Settings → SJTU Accounts**. Connect only the services you need. Enter passwords and tokens on the sign-in page or in the account panel. Keep them out of chat.
+
+![The SJTU Accounts settings panel with A marking Campus Sign-In and B marking Connect for Canvas](images/en-accounts.png)
+
+### A · Campus Sign-In
+
+For timetables, grades, lecture recordings or SJTU Pan, click **Sign in** next to **Campus Sign-In**. Complete jAccount sign-in and any second-factor verification in the university window. When the window closes automatically, check that the panel shows **Connected**.
+
+### B · Connect Canvas
+
+Assignments and course files require a separate Canvas connection. Click **Connect** beside **Canvas** to open the form.
+
+1. Click **Open Canvas Settings** and create an access token under **Approved Integrations** in your profile.
+2. Copy the token and paste it into **Access Token** in the SJTU Accounts panel.
+3. Click **Verify & Connect**. Once connected, try asking “Find a PDF lecture on Canvas and tell me its filename and three key points.”
+
+<img src="images/en-canvas.png" width="654" alt="The Canvas settings link, access token field and Verify & Connect button numbered in order">
+
+`/sjtu status` reports whether credentials are configured locally. To check that authorization still works, verify the service in the panel or sign in to jAccount again.
+
+### Manage accounts from the CLI
 
 For a Web profile, run these commands in an interactive terminal on the host computer.
 

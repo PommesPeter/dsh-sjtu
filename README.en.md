@@ -1,6 +1,6 @@
 # dsh-sjtu
 
-[简体中文](https://github.com/PommesPeter/dsh-sjtu/blob/main/README.md) · [Download](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [Configuration and development](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.en.md)
+[简体中文](README.md) · [Download](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [Illustrated guide](docs/guide.en.md)
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin for Shanghai Jiao Tong University. Check your timetable, track Canvas assignments and find lecture recordings in chat.
 
@@ -10,19 +10,21 @@ Public notices and personal tasks work without signing in. Connect only the serv
 
 ## Quick start
 
-In DeepSeek Harness, open **Plugins → Add plugin → Install a third-party plugin** and paste this repository URL.
+In DeepSeek Harness, open **Plugins → Add plugin** and paste the repository URL below. You can also select **Install a third-party plugin** from the dropdown.
+
+![Open Plugins in the sidebar and choose Install a third-party plugin from the Add plugin menu](docs/images/en-install.png)
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
 ```
 
-You can also select a downloaded `.tgz` file. Web profiles support [CLI installation](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.en.md#installation).
+You can also select a downloaded `.tgz` file. Web profiles support [CLI installation](docs/guide.en.md#web-cli).
 
 After installing, enter `/sjtu` in chat to list the commands. Try `/sjtu news 考试` to filter the latest page of academic notices for exams.
 
 ## Connect accounts
 
-Enter `/sjtu login` or open **Settings → SJTU Accounts**. Enter credentials in the account panel or the university sign-in page. Keep passwords, tokens and cookies out of chat.
+Enter `/sjtu login` or open **Settings → SJTU Accounts** and follow the [illustrated account setup](docs/guide.en.md#accounts-and-mail). Enter credentials in the account panel or the university sign-in page. Keep passwords, tokens and cookies out of chat.
 
 | What you want to do | What to connect |
 | --- | --- |
@@ -62,7 +64,7 @@ Commands you enter directly in chat run without a model call.
 ## Data and permissions
 
 - DeepSeek Harness **requests approval each time** the model writes to an online service, changes personal tasks or exports to a directory you specify. Changes on jCourse do not affect official university enrollment.
-- The model **can only save email drafts**. Before sending, review the recipients, message and attachments in your [local terminal](https://github.com/PommesPeter/dsh-sjtu/blob/main/docs/guide.en.md#sending-mail) and confirm.
+- The model **can only save email drafts**. Before sending, review the recipients, message and attachments in your [local terminal](docs/guide.en.md#sending-mail) and confirm.
 - Credentials are encrypted by default. Timetable and Canvas caches are separate per account. **Personal tasks, downloads and drafts** are shared within the same OS user account. Disconnecting a service leaves those files in place.
 - Your model provider may receive course material, email and other tool results. Use a trusted personal instance.
 

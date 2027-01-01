@@ -53,6 +53,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Install isolated DSH runtime
-        run: npm install --prefix "$RUNNER_TEMP/sjtu-runtime" --ignore-scripts --no-fund --no-audit "@deepseek-ai/dsh@${{ matrix.dsh }}"
+        run: npm install --prefix "$RUNNER_TEMP/sjtu-runtime" --ignore-scripts --no-fund --no-audit pnpm@11.28.5 "@deepseek-ai/dsh@${{ matrix.dsh }}"
       - name: Install tarball and check native and PTC calls in both plugin modes
-        run: node scripts/host-check.mjs "$RUNNER_TEMP/sjtu-runtime/node_modules/@deepseek-ai"
+        run: PATH="$RUNNER_TEMP/sjtu-runtime/node_modules/.bin:$PATH" node scripts/host-check.mjs "$RUNNER_TEMP/sjtu-runtime/node_modules/@deepseek-ai"

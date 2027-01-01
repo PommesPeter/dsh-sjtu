@@ -14,49 +14,71 @@ On hosts with `agent/request-finish`, a reasoning-only stop immediately after a 
 
 ### Install from the Plugins page
 
-The screenshots show DSH Web in English. The file picker may look different on Desktop.
+**Install from [npm](https://www.npmjs.com/package/dsh-sjtu) on Desktop or Web.** You do not need to install `dsh-sjtu` in a terminal first. The screenshots show DSH Web in English.
 
 **Open the installer.** Select **① Plugins** in the sidebar, click the arrow **②** next to **Add plugin**, then choose **③ Install a third-party plugin**. Clicking **Add plugin** directly also opens the installer.
 
 ![The Plugins sidebar entry, the arrow beside Add plugin and the Install a third-party plugin menu item](images/en-install.png)
 
-**Choose a source.** Enter `dsh-sjtu@1.9.0` or the repository URL below into **① Package name or address**. Check that you trust the source, then click **② Install**.
+**Enter the npm package name.** Paste just the line below into **① Package name or address**, without `npm install`. Check the source, then click **② Install**.
 
 ```text
-https://github.com/PommesPeter/dsh-sjtu
+dsh-sjtu@1.9.0
 ```
 
-<img src="images/en-source.png" width="620" alt="The Add plugin dialog with the repository URL entered and the Install button highlighted">
+The screenshot shows the GitHub alternative. For npm, replace the repository URL in the same field with the package name and version above.
 
-Alternatively, [download the release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) and select the local `.tgz` file on Desktop or use the Web CLI below.
+<img src="images/en-source.png" width="620" alt="Package name or address field in the Add plugin dialog, shown with a GitHub URL">
 
-**Check the installation.** Scroll down to **Installed plugins** and find **SJTU Campus Services**. The switch on the right should be on. Click the plugin name to check that the component is running.
+**Check the installation.** Find **SJTU Campus Services** under **Installed plugins** and check that the switch is on. Restart DSH if prompted. Enter `/sjtu` in chat to confirm that the command list appears.
 
 ![SJTU Campus Services under Installed plugins with the switch turned on](images/en-enabled.png)
 
-When upgrading, if there is no update button, uninstall the old plugin and install the new package. Keep your personal data in `~/.dsh-sjtu/`.
+**Upgrade an existing installation.** Use the update button if available. If you installed a local `.tgz` or a Git version and see `already-installed`, remove the old plugin from the Plugins page before installing from npm. Keep your personal data in `~/.dsh-sjtu/`.
 
 ### Web CLI
 
-Use these commands to install from npm and start a Web profile. For Desktop, use the plugin page.
+Run these commands on the DSH host. The first installs the npm package in the `web` profile. The second starts DSH Web. If already running, restart it as prompted instead of starting a second instance. On Desktop use the Plugins page.
 
 ```sh
 dsh plugin --profile web add dsh-sjtu@1.9.0
 dsh web
 ```
 
-You can also supply `github:PommesPeter/dsh-sjtu#v1.9.0` or an absolute path to an archive or local checkout. For a custom profile, replace `web` with its name.
+For a custom profile, replace `web` in `--profile web` with the profile name. The DSH CLI uses pnpm to manage plugins. If you see `spawn pnpm ENOENT`, check that `pnpm --version` works in the same terminal.
 
-To remove the plugin from the Web profile, run `dsh plugin --profile web remove dsh-sjtu`.
+Remove the plugin from the Web profile with `dsh plugin --profile web remove dsh-sjtu`.
+
+### npm mirrors and archives
+
+If a mirror cannot find the version, switch to the official npm registry in the installer or download the archive on a computer with npm access:
+
+```sh
+npm pack dsh-sjtu@1.9.0 --registry=https://registry.npmjs.org/
+```
+
+This creates `dsh-sjtu-1.9.0.tgz` in the current directory without installing it. You can also download the archive from [GitHub Releases](https://github.com/PommesPeter/dsh-sjtu/releases/latest). Select the file on Desktop or replace the package name after `add` with its absolute path on Web. Installing dependencies may still require network access.
+
+Alternatively, enter `https://github.com/PommesPeter/dsh-sjtu` on the Plugins page. For a pinned Git tag on the Web CLI use `github:PommesPeter/dsh-sjtu#v1.9.0`.
 
 ### Standalone diagnostics
 
-Run diagnostics in a terminal even if DSH skipped the plugin. On macOS with this release installed in Desktop, use the first command. In a checkout, run `npm ci --ignore-scripts` before using the second.
+Run diagnostics via npm even if DSH skipped the plugin. **These commands do not install or upgrade the plugin in a DSH profile.**
+
+For a one-time check without a global install:
 
 ```sh
-node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop
-node cli.mjs doctor --profile desktop --json
+npx dsh-sjtu@1.9.0 doctor --profile desktop
 ```
+
+For regular terminal use, install the standalone CLI:
+
+```sh
+npm install -g dsh-sjtu@1.9.0
+dsh-sjtu doctor --profile desktop
+```
+
+Remove only the global CLI with `npm uninstall -g dsh-sjtu`. To avoid an extra download on macOS with this release already installed in Desktop, run `node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop`. In a checkout, run `npm ci --ignore-scripts` first, then `node cli.mjs doctor --profile desktop --json`.
 
 Use your profile name in place of `desktop`. The default is desktop when present, otherwise web. The CLI honors `DSH_HOME`. It checks the macOS app runtime manifest for Desktop and the DSH executable on PATH for other profiles. Supply the actual version with `--host-version 0.4.0-rc.2` if detection fails. Your terminal and the desktop app can use different Node.js versions.
 

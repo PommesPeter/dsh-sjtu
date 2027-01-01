@@ -10,27 +10,44 @@
 
 ## 快速开始
 
-在 DeepSeek Harness 中点 **插件 → 添加插件**，填入 `dsh-sjtu@1.9.0`。也可以按图从下拉菜单选择 **安装第三方插件**。
+### 从 npm 安装插件
+
+**桌面版**：打开 **插件 → 添加插件 → 安装第三方插件**，在「包名或地址」粘贴下面的 [npm 包名和版本](https://www.npmjs.com/package/dsh-sjtu)，确认来源后点 **安装**。无需先在终端运行 npm。
+
+```text
+dsh-sjtu@1.9.0
+```
 
 ![从侧栏打开插件，点击添加插件旁的箭头，选择安装第三方插件](docs/images/zh-install.png)
 
-如果 npm 镜像还没同步，可改填仓库地址：
+**Web 版**：在运行 DSH 的电脑上执行，使用其他配置时将 `web` 换成对应名称：
 
-```text
-https://github.com/PommesPeter/dsh-sjtu
+```sh
+dsh plugin --profile web add dsh-sjtu@1.9.0
 ```
 
-也可以直接选择下载好的 `.tgz` 文件。Web 版支持[命令行安装](docs/guide.md#web-命令行)。
+安装后确认 **上海交大校园服务** 已启用，按提示重启 DSH。在对话框输入 `/sjtu`，看到命令列表即表示已加载。不登录也能试试 `/sjtu news 考试`。详见[安装图解与旧版升级](docs/guide.md#安装)。
 
-使用 DSH 的[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md)时，在「插件 → 发现 → 添加索引源」填入下方地址。这是本项目维护的独立索引，安装来源固定到已发布的 Git 提交。
+### 仅安装命令行工具（可选）
+
+只想在终端检查插件是否装好，可以运行 `npx dsh-sjtu@1.9.0 doctor --profile desktop`。经常使用时，可全局安装：
+
+```sh
+npm install -g dsh-sjtu@1.9.0
+dsh-sjtu doctor --profile desktop
+```
+
+全局安装只提供 `dsh-sjtu` 命令，不会把插件添加到 DSH，也不会升级桌面版中已有的插件。详见[独立诊断](docs/guide.md#独立诊断)。
+
+### 其他安装来源
+
+npm 镜像尚未同步时，可在「包名或地址」填入 `https://github.com/PommesPeter/dsh-sjtu`，或选择[下载的发布包](https://github.com/PommesPeter/dsh-sjtu/releases/latest)（`.tgz`）。
+
+已启用 DSH [自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md)的用户，可在「插件 → 发现 → 添加索引源」填入本项目维护的索引地址。安装来源固定到已发布的 Git 提交。
 
 ```text
 https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
 ```
-
-安装后，在对话框输入 `/sjtu` 查看命令列表。试试 `/sjtu news 考试`，从最新一页教务通知中筛出与考试有关的消息。
-
-升级后没有 `/sjtu`？从终端运行 `npx dsh-sjtu@1.9.0 doctor --profile desktop`。未配置该命令时请看[独立诊断](docs/guide.md#独立诊断)。
 
 ## 连接账号
 

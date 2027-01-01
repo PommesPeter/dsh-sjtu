@@ -10,27 +10,44 @@ Public notices and personal tasks work without signing in. Connect only the serv
 
 ## Quick start
 
-In DeepSeek Harness, open **Plugins → Add plugin** and enter `dsh-sjtu@1.9.0`. You can also select **Install a third-party plugin** from the dropdown.
+### Install the plugin from npm
+
+**Desktop:** Open **Plugins → Add plugin → Install a third-party plugin**. Paste the [npm package name and version](https://www.npmjs.com/package/dsh-sjtu) below into **Package name or address**, check the source, then click **Install**. No terminal command is required.
+
+```text
+dsh-sjtu@1.9.0
+```
 
 ![Open Plugins in the sidebar and choose Install a third-party plugin from the Add plugin menu](docs/images/en-install.png)
 
-If your npm mirror has not synced yet, enter the repository URL instead:
+**Web:** Run this command on the computer hosting DSH. Replace `web` with your profile name if needed.
 
-```text
-https://github.com/PommesPeter/dsh-sjtu
+```sh
+dsh plugin --profile web add dsh-sjtu@1.9.0
 ```
 
-You can also select a downloaded `.tgz` file. Web profiles support [CLI installation](docs/guide.en.md#web-cli).
+Check that **SJTU Campus Services** is enabled and restart DSH if prompted. Enter `/sjtu` in chat. The command list confirms the plugin loaded. Try `/sjtu news 考试` without signing in. See [installation and upgrades](docs/guide.en.md#installation).
 
-For the optional [DSH plugin index](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md), use **Plugins → Discover → Add index source** with the address below. This project-maintained index pins installations to released Git commits.
+### Standalone CLI (optional)
+
+For a one-time check, run `npx dsh-sjtu@1.9.0 doctor --profile desktop`. For regular terminal use, install the CLI globally:
+
+```sh
+npm install -g dsh-sjtu@1.9.0
+dsh-sjtu doctor --profile desktop
+```
+
+A global install only adds the `dsh-sjtu` command. It does not install or upgrade the plugin in a DSH profile. See [standalone diagnostics](docs/guide.en.md#standalone-diagnostics).
+
+### Other installation sources
+
+If your npm mirror has not synced yet, enter `https://github.com/PommesPeter/dsh-sjtu` in **Package name or address** or select a [downloaded release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) (`.tgz`).
+
+If you enabled the optional [DSH plugin index](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md), open **Plugins → Discover → Add index source** and paste the address below. This project-maintained index pins installations to released Git commits.
 
 ```text
 https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
 ```
-
-After installing, enter `/sjtu` in chat to list the commands. Try `/sjtu news 考试` to filter the latest page of academic notices for exams.
-
-Missing `/sjtu` after an upgrade? Run `npx dsh-sjtu@1.9.0 doctor --profile desktop` in a terminal. See [Standalone diagnostics](docs/guide.en.md#standalone-diagnostics) if the executable is not on your PATH.
 
 ## Connect accounts
 

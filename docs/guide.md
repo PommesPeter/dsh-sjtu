@@ -14,49 +14,71 @@
 
 ### 从插件页安装
 
-下图来自 DSH Web 中文界面。桌面版的文件选择方式可能略有不同。
+**推荐从 [npm](https://www.npmjs.com/package/dsh-sjtu) 安装。** 桌面版和 Web 版均可使用插件页，不需要在终端预装 `dsh-sjtu`。下图来自 DSH Web 中文界面。
 
 **打开安装窗口。** 在左侧点 **① 插件**。点 **添加插件** 右侧的下拉箭头 **②**，选择 **③ 安装第三方插件**。也可以直接点 **添加插件** 打开安装窗口。
 
 ![DSH 插件页，依次标出侧栏的插件、添加插件右侧的箭头和安装第三方插件](images/zh-install.png)
 
-**选择安装来源。** 在 **① 包名或地址** 中填入 `dsh-sjtu@1.9.0` 或下方仓库地址，确认来源可信后点 **② 安装**。
+**填入 npm 包名。** 在「① 包名或地址」中只粘贴下面这一行，不要加 `npm install`。确认来源后点 **② 安装**。
 
 ```text
-https://github.com/PommesPeter/dsh-sjtu
+dsh-sjtu@1.9.0
 ```
 
-<img src="images/zh-source.png" width="620" alt="添加插件窗口，仓库地址已填入输入框，底部是安装按钮">
+下图展示的是同一窗口的 GitHub 安装方式。使用 npm 时，把图中的仓库地址换成上面的包名和版本即可。
 
-也可以[下载发布包](https://github.com/PommesPeter/dsh-sjtu/releases/latest)，在桌面版选择本地 `.tgz`，Web 版可用下方命令行安装。
+<img src="images/zh-source.png" width="620" alt="添加插件窗口的包名或地址输入框，图中示例为 GitHub 地址">
 
-**确认安装成功。** 在插件页向下滚动到 **已安装插件**，找到 **上海交大校园服务**。右侧开关应处于开启状态，点插件名可以查看组件是否正在运行。
+**确认安装成功。** 在 **已安装插件** 下找到 **上海交大校园服务**，确认右侧开关已打开。按提示重启 DSH，在对话框输入 `/sjtu`，看到命令列表即可。
 
 ![已安装插件列表中的上海交大校园服务，右侧开关已开启](images/zh-enabled.png)
 
-已有用户升级时，如果插件页没有更新按钮，可先卸载旧插件再安装新包。保留 `~/.dsh-sjtu/` 下的个人数据。
+**从旧版升级。** 优先使用插件页的更新按钮。如果原来安装的是本地 `.tgz` 或 Git 版本，重新安装提示 `already-installed` 时，先在插件页移除旧插件，再用 npm 包名安装。保留 `~/.dsh-sjtu/` 下的个人数据。
 
 ### Web 命令行
 
-如果使用 Web 配置，以下命令从 npm 安装并启动 DSH。桌面版请使用插件页。
+在运行 DSH 的电脑上执行。第一条命令将 npm 包安装到 `web` 配置，第二条启动 Web 版。若 Web 已在运行，请按提示重启，不要重复启动。桌面版请使用插件页。
 
 ```sh
 dsh plugin --profile web add dsh-sjtu@1.9.0
 dsh web
 ```
 
-也可以把安装来源换成 `github:PommesPeter/dsh-sjtu#v1.9.0`、下载包或本地仓库的绝对路径。使用自定义配置时，将命令中的 `web` 换成对应名称。
+使用自定义配置时，将 `--profile web` 中的 `web` 换成对应名称。命令行版 DSH 使用 pnpm 管理插件；若报 `spawn pnpm ENOENT`，请先确认同一终端能运行 `pnpm --version`。
 
-卸载 Web 配置中的插件时运行 `dsh plugin --profile web remove dsh-sjtu`。
+从 Web 配置移除插件：`dsh plugin --profile web remove dsh-sjtu`。
+
+### npm 镜像与安装包
+
+若镜像找不到指定版本，可在插件页换用 npm 官方源，或从能访问 npm 的电脑下载发布包：
+
+```sh
+npm pack dsh-sjtu@1.9.0 --registry=https://registry.npmjs.org/
+```
+
+该命令只在当前目录生成 `dsh-sjtu-1.9.0.tgz`，不会安装插件。也可以从 [GitHub Releases](https://github.com/PommesPeter/dsh-sjtu/releases/latest) 下载。桌面版选择本地文件；Web 版将 `add` 后的包名替换为安装包的绝对路径。安装依赖时仍可能需要联网。
+
+也可以在插件页填入 `https://github.com/PommesPeter/dsh-sjtu`。Web 命令行如需指定 Git 标签，使用 `github:PommesPeter/dsh-sjtu#v1.9.0`。
 
 ### 独立诊断
 
-即使插件没有加载，也能从终端运行诊断。已安装新版插件的 macOS 桌面用户可直接运行第一条。在本仓库执行第二条前先用 `npm ci --ignore-scripts` 安装依赖。
+即使插件尚未加载，也能通过 npm 单独运行诊断。**以下命令不会安装或升级 DSH 配置中的插件。**
+
+只检查一次，无需全局安装：
 
 ```sh
-node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop
-node cli.mjs doctor --profile desktop --json
+npx dsh-sjtu@1.9.0 doctor --profile desktop
 ```
+
+需要长期使用终端命令时，安装独立 CLI：
+
+```sh
+npm install -g dsh-sjtu@1.9.0
+dsh-sjtu doctor --profile desktop
+```
+
+用 `npm uninstall -g dsh-sjtu` 可移除全局命令，不会移除 DSH 插件。若不想额外下载，已安装新版的 macOS 桌面用户可用 `node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop`。在本仓库开发时，先运行 `npm ci --ignore-scripts`，再运行 `node cli.mjs doctor --profile desktop --json`。
 
 使用其他配置时把 `desktop` 换成对应名称。诊断默认选择存在的 desktop 配置，否则选 web，遵循 `DSH_HOME`。macOS 优先从应用自带的运行时清单识别桌面版，其他配置按 PATH 查找 DSH；无法识别时可传 `--host-version 0.4.0-rc.2` 指定实际版本。终端 Node.js 版本可能与桌面内置版本不同。
 

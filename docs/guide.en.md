@@ -20,7 +20,7 @@ The screenshots show DSH Web in English. The file picker may look different on D
 
 ![The Plugins sidebar entry, the arrow beside Add plugin and the Install a third-party plugin menu item](images/en-install.png)
 
-**Choose a source.** Paste the repository URL below into **① Package name or address**. Check that you trust the source, then click **② Install**.
+**Choose a source.** Enter `dsh-sjtu@1.9.0` or the repository URL below into **① Package name or address**. Check that you trust the source, then click **② Install**.
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
@@ -38,14 +38,14 @@ When upgrading, if there is no update button, uninstall the old plugin and insta
 
 ### Web CLI
 
-Use these commands to install from the repository and start a Web profile. For Desktop, use the plugin page.
+Use these commands to install from npm and start a Web profile. For Desktop, use the plugin page.
 
 ```sh
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu
+dsh plugin --profile web add dsh-sjtu@1.9.0
 dsh web
 ```
 
-To pin a release, append `#` and a release tag to the repository name. You can also supply an absolute path to an archive or local checkout. For a custom profile, replace `web` with its name.
+You can also supply `github:PommesPeter/dsh-sjtu#v1.9.0` or an absolute path to an archive or local checkout. For a custom profile, replace `web` with its name.
 
 To remove the plugin from the Web profile, run `dsh plugin --profile web remove dsh-sjtu`.
 

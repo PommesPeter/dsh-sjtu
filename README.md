@@ -1,6 +1,6 @@
 # dsh-sjtu
 
-[English](README.en.md) · [下载安装包](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [图文使用指南](docs/guide.md)
+[English](README.en.md) · [npm](https://www.npmjs.com/package/dsh-sjtu) · [下载安装包](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [图文使用指南](docs/guide.md)
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里使用上海交通大学的校园服务，查课表、看作业、找课堂回放。
 
@@ -10,9 +10,11 @@
 
 ## 快速开始
 
-在 DeepSeek Harness 中点 **插件 → 添加插件**，粘贴以下仓库地址。也可以按图从下拉菜单选择 **安装第三方插件**。
+在 DeepSeek Harness 中点 **插件 → 添加插件**，填入 `dsh-sjtu@1.9.0`。也可以按图从下拉菜单选择 **安装第三方插件**。
 
 ![从侧栏打开插件，点击添加插件旁的箭头，选择安装第三方插件](docs/images/zh-install.png)
+
+如果 npm 镜像还没同步，可改填仓库地址：
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
@@ -28,7 +30,7 @@ https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
 
 安装后，在对话框输入 `/sjtu` 查看命令列表。试试 `/sjtu news 考试`，从最新一页教务通知中筛出与考试有关的消息。
 
-升级后没有 `/sjtu`？从终端运行 `dsh-sjtu doctor --profile desktop`。未配置该命令时请看[独立诊断](docs/guide.md#独立诊断)。
+升级后没有 `/sjtu`？从终端运行 `npx dsh-sjtu@1.9.0 doctor --profile desktop`。未配置该命令时请看[独立诊断](docs/guide.md#独立诊断)。
 
 ## 连接账号
 

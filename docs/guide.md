@@ -20,7 +20,7 @@
 
 ![DSH 插件页，依次标出侧栏的插件、添加插件右侧的箭头和安装第三方插件](images/zh-install.png)
 
-**选择安装来源。** 在 **① 包名或地址** 中粘贴下方仓库地址，确认来源可信后点 **② 安装**。
+**选择安装来源。** 在 **① 包名或地址** 中填入 `dsh-sjtu@1.9.0` 或下方仓库地址，确认来源可信后点 **② 安装**。
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
@@ -38,14 +38,14 @@ https://github.com/PommesPeter/dsh-sjtu
 
 ### Web 命令行
 
-如果使用 Web 配置，以下命令从仓库安装并启动 DSH。桌面版请使用插件页。
+如果使用 Web 配置，以下命令从 npm 安装并启动 DSH。桌面版请使用插件页。
 
 ```sh
-dsh plugin --profile web add github:PommesPeter/dsh-sjtu
+dsh plugin --profile web add dsh-sjtu@1.9.0
 dsh web
 ```
 
-如需复现特定版本，可在仓库名后加 `#` 和发布标签。也可以把安装来源换成下载包或本地仓库的绝对路径。使用自定义配置时，将命令中的 `web` 换成对应名称。
+也可以把安装来源换成 `github:PommesPeter/dsh-sjtu#v1.9.0`、下载包或本地仓库的绝对路径。使用自定义配置时，将命令中的 `web` 换成对应名称。
 
 卸载 Web 配置中的插件时运行 `dsh plugin --profile web remove dsh-sjtu`。
 

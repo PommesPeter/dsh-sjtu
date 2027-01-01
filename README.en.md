@@ -1,6 +1,6 @@
 # dsh-sjtu
 
-[简体中文](README.md) · [Download](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [Illustrated guide](docs/guide.en.md)
+[简体中文](README.md) · [npm](https://www.npmjs.com/package/dsh-sjtu) · [Download](https://github.com/PommesPeter/dsh-sjtu/releases/latest) · [Illustrated guide](docs/guide.en.md)
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin for Shanghai Jiao Tong University. Check your timetable, track Canvas assignments and find lecture recordings in chat.
 
@@ -10,9 +10,11 @@ Public notices and personal tasks work without signing in. Connect only the serv
 
 ## Quick start
 
-In DeepSeek Harness, open **Plugins → Add plugin** and paste the repository URL below. You can also select **Install a third-party plugin** from the dropdown.
+In DeepSeek Harness, open **Plugins → Add plugin** and enter `dsh-sjtu@1.9.0`. You can also select **Install a third-party plugin** from the dropdown.
 
 ![Open Plugins in the sidebar and choose Install a third-party plugin from the Add plugin menu](docs/images/en-install.png)
+
+If your npm mirror has not synced yet, enter the repository URL instead:
 
 ```text
 https://github.com/PommesPeter/dsh-sjtu
@@ -28,7 +30,7 @@ https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
 
 After installing, enter `/sjtu` in chat to list the commands. Try `/sjtu news 考试` to filter the latest page of academic notices for exams.
 
-Missing `/sjtu` after an upgrade? Run `dsh-sjtu doctor --profile desktop` in a terminal. See [Standalone diagnostics](docs/guide.en.md#standalone-diagnostics) if the executable is not on your PATH.
+Missing `/sjtu` after an upgrade? Run `npx dsh-sjtu@1.9.0 doctor --profile desktop` in a terminal. See [Standalone diagnostics](docs/guide.en.md#standalone-diagnostics) if the executable is not on your PATH.
 
 ## Connect accounts
 

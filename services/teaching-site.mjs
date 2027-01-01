@@ -10,8 +10,8 @@ export const teachingSemester = z
 export const teachingPage = z.int().positive().default(1);
 export const exportDirectory = z.string().refine(isAbsolute).optional();
 
-export function currentSemester() {
-  const now = new Date(Date.now() + 8 * 3600000);
+export function currentSemester(instant = Date.now()) {
+  const now = new Date(instant + 8 * 3600000);
   const month = now.getUTCMonth() + 1;
   const year = now.getUTCFullYear() - (month < 9 ? 1 : 0);
   const term = month >= 9 || month <= 2 ? 1 : month <= 7 ? 2 : 3;

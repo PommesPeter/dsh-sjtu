@@ -2,12 +2,14 @@ import { isAbsolute, extname } from 'node:path';
 import { page, read as readCanvas } from './canvas-api.mjs';
 import { sourceRef, search as searchCanvas } from './canvas-cache.mjs';
 import { exportSource } from './canvas-export.mjs';
-import { readMessage } from './mail.mjs';
-import { mailUser } from './mail-draft.mjs';
+import { accountState, readMessage } from './mail.mjs';
 import { refField } from './resource-refs.mjs';
+import { readSection, outline, searchText } from './document-reader.mjs';
+import { fileStamp } from './canvas-version.mjs';
+import { documentPage } from './document-visual.mjs';
 import { consumeFile, downloadSource, parseDocument } from './resource-files.mjs';
 
-function canvas(row, courseId = row.courseId) {
+export function canvas(row, courseId = row.courseId, scoped = false) {
   const { kind, id, title } = row;
   if (kind === 'link') return;
   return {
@@ -17,6 +19,11 @@ function canvas(row, courseId = row.courseId) {
     title,
     isFile: kind === 'file',
     fileId: id,
+    ...(scoped && { courseScope: courseId }),
+    courseName: row.courseName,
+    syncedAt: row.syncedAt,
+    stale: row.stale,
+    stamp: kind === 'file' ? fileStamp(row) : undefined,
     source: { kind, id, title, courseId },
   };
 }
@@ -28,6 +35,7 @@ function message({ folder, uidValidity }, { uid, subject }, file) {
     service: 'mail',
     id: [encodeURIComponent(folder), uidValidity, uid, ...(file ? [part] : [])].join(':'),
     message: { folder, uidValidity, uid, ...(file ? { part } : {}) },
+    subject,
     title: file ? file.filename : subject || '(无主题)',
     isFile: !!file,
   };
@@ -37,25 +45,28 @@ function referenced(row, source, io) {
   return source ? { ...row, ref: io.refs.issue(source), isFile: source.isFile } : row;
 }
 
-function mailDetail(result, io) {
+export function mailReferences(result, io) {
   return {
     ...referenced(result, message(result, result), io),
-    attachments: result.attachments.map((item) => referenced(item, message(result, result, item), io)),
+    ...(result.attachments && {
+      attachments: result.attachments.map((item) => referenced(item, message(result, result, item), io)),
+    }),
   };
 }
 
-function canvasDetail(result, io) {
+function canvasDetail(result, io, scoped = false) {
   return {
     ...result,
     files: result.files.map((item) =>
       referenced(
         item,
         canvas({
+          ...fileStamp(item),
           kind: 'file',
           title: item.name,
           id: item.fileId,
           courseId: result.courseId,
-        }),
+        }, result.courseId, scoped),
         io,
       ),
     ),
@@ -71,6 +82,8 @@ export async function exposeResources(op, args, result, io) {
         ...result,
         items: result.items.map((row) => referenced(row, canvas(row, row.courseId ?? args.courseId), io)),
       };
+    case 'canvas_assignment_requirements':
+      return canvasDetail(result, io, true);
     case 'canvas_read':
       return canvasDetail(result, io);
     case 'canvas_assignments':
@@ -91,7 +104,7 @@ export async function exposeResources(op, args, result, io) {
     case 'mail_search':
       return { ...result, items: result.items.map((row) => referenced(row, message(result, row), io)) };
     case 'mail_read':
-      return mailDetail(result, io);
+      return mailReferences(result, io);
     case 'pan_list':
       return {
         ...result,
@@ -117,7 +130,9 @@ export async function exposeResources(op, args, result, io) {
       const results = await Promise.all(
         result.results.map(async (file) => {
           if (file.status !== 'saved') return file;
-          const ref = await downloadSource(file, 'campus', io);
+          const ref = await downloadSource(file, 'campus', io, {
+            transcript: { courseId: args.courseId, videoId: file.videoId },
+          });
           return ref ? { ...file, ref, isFile: true } : file;
         }),
       );
@@ -159,7 +174,7 @@ function searchResources(args, io) {
   }
   if (!source || source === 'mail') {
     if (io.account('mail')) {
-      const cache = io.mailCache.forUser(mailUser(io));
+      const cache = accountState(io);
       if (!cache.folders.size) warnings.push('邮箱尚未同步，请先调用 mail_sync。');
       for (const folder of cache.folders.values()) {
         if (folder.refreshFailed) warnings.push('邮件文件夹同步失败，使用上次索引。');
@@ -180,50 +195,68 @@ function searchResources(args, io) {
   const result = paginate([...found.values()]);
   return {
     ...result,
-    items: result.items.map((row) => referenced({ title: row.title }, row, io)),
+    items: result.items.map((row) =>
+      referenced(
+        {
+          title: row.title,
+          ...(row.source && {
+            courseId: row.source.courseId,
+            courseName: row.courseName,
+            kind: row.source.kind,
+            syncedAt: row.syncedAt,
+            stale: row.stale,
+            ...row.stamp,
+          }),
+          ...(row.message && { folder: row.message.folder, subject: row.subject }),
+        },
+        row,
+        io,
+      ),
+    ),
     coverage: { scope: 'cached_titles_and_recent_refs', complete: false, warnings },
   };
 }
 
 async function readBody(entry, io) {
-  if (entry.type === 'mail') {
-    const result = mailDetail(await readMessage(entry.message, io, true), io);
-    return {
-      format: 'mail',
-      title: result.subject,
-      text: result.bodyText ?? '',
-      truncated: result.truncated,
-      attachments: result.attachments,
-    };
-  }
   const result = canvasDetail(await readCanvas(entry.source, io), io);
   return { format: result.kind, title: result.title, text: result.text, files: result.files };
 }
 
-async function read({ ref, offset = 0, limit = 6000 }, io, documentsOnly) {
+async function read(args, io, documentsOnly) {
+  const { ref, offset = 0, limit = 6000 } = args;
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 20000)
     io.fail('offset 须为非负整数，limit 须为 1–20000 的整数。');
   const entry = io.refs.resolve(ref, documentsOnly);
-  const { text, ...meta } = await io.refs.read(ref, offset, () =>
-    entry.isFile ? parseDocument(entry, io) : readBody(entry, io),
-  );
-  // Count Unicode code points without allocating an array for the entire document.
-  let index = 0,
-    start = 0,
-    end = 0;
-  for (const char of text) {
-    if (index < offset) start += char.length;
-    if (index < offset + limit) end += char.length;
-    index++;
+  if (entry.type === 'mail') {
+    // Both public operations use one IMAP body, one text index and the same invalidation rules.
+    const result = await readMessage({ ...entry.message, offset, limit }, io);
+    io.refs.resolve(ref);
+    return {
+      ref,
+      format: 'mail',
+      title: result.subject,
+      text: result.bodyText ?? '',
+      truncated: result.truncated,
+      offset,
+      nextOffset: result.nextOffset,
+      totalCharacters: result.totalCharacters ?? 0,
+      attachments: mailReferences(result, io).attachments,
+    };
   }
-  return {
-    ref,
-    ...meta,
-    offset,
-    text: text.slice(start, end),
-    totalCharacters: index,
-    nextOffset: offset + limit < index ? offset + limit : null,
-  };
+  const reuse = offset > 0 || args.startPage !== undefined;
+  const data = await io.refs.read(ref, reuse, (request) =>
+    entry.isFile ? parseDocument(entry, request) : readBody(entry, request),
+  );
+  return { ref, ...readSection(data, { ...args, offset, limit }, io) };
+}
+
+async function browse(args, io, search) {
+  const paginate = page(args, io);
+  if (search && (!args.query?.trim() || args.query.length > 256))
+    io.fail('请填写 1–256 个字符的文档关键词。');
+  const file = io.refs.resolve(args.ref, true);
+  const data = await io.refs.read(args.ref, true, (request) => parseDocument(file, request));
+  return { ref: args.ref, ...(search ? searchText(data, args, io) : outline(data, paginate)) };
 }
 
 async function exportResource({ ref, directory, name }, io) {
@@ -257,7 +290,45 @@ const paging = {
   limit: { type: 'integer', description: '本页最多返回 1–20000 个正文字符，默认 6000' },
 };
 
+const listParams = {
+  ref,
+  offset: { type: 'integer', description: '跳过匹配的条数，默认 0' },
+  limit: { type: 'integer', description: '最多返回条数，1–100，默认 20' },
+};
+
+const pageSelection = {
+  ref,
+  page: { type: 'integer', required: true, description: 'PDF 的页码，从 1 开始' },
+  region: {
+    type: 'object',
+    additionalProperties: false,
+    description: '可选区域，左上角 x、y 和宽高均为占整页的百分比',
+    properties: Object.fromEntries(
+      ['x', 'y', 'width', 'height'].map((k) => [k, { type: 'number', required: true }]),
+    ),
+  },
+};
+
 export default [
+  {
+    name: 'sjtu_view_document_page',
+    description: '将指定 PDF 页或其局部作为图片交给 DSH 的视觉模型。仅在需要查看图表或公式时使用。',
+    parameters: pageSelection,
+    run: (args, io) => documentPage(args, io, false),
+  },
+  {
+    name: 'sjtu_ocr_document',
+    description: '使用本机 Tesseract 识别扫描 PDF 的一页或局部，返回文字。需已安装对应语言包。',
+    parameters: {
+      ...pageSelection,
+      language: {
+        type: 'string',
+        enum: ['chi_sim', 'eng', 'chi_sim+eng', 'chi_tra', 'chi_tra+eng'],
+        description: 'OCR 语言，默认使用已安装的简体中文和英语',
+      },
+    },
+    run: (args, io) => documentPage(args, io, true),
+  },
   {
     name: 'sjtu_search_resources',
     description: '跨来源搜索 Canvas 资料、邮件和附件、已列出的云盘文件与下载记录。仅查缓存标题，不联网。',
@@ -278,9 +349,29 @@ export default [
   },
   {
     name: 'sjtu_read_document',
-    description: '仅接受文件 ref。在本机提取 PDF、DOCX、PPTX 或 UTF-8 文本，按 nextOffset 续读。',
-    parameters: paging,
+    description:
+      '用文件 ref 在本机提取 PDF、DOCX、PPTX 或 UTF-8 文本。PDF、PPTX 可用 startPage 和 endPage 选页，按 nextOffset 续读。',
+    parameters: {
+      ...paging,
+      startPage: { type: 'integer', description: 'PDF 或 PPTX 的起始页，从 1 开始，省略结束页只读这一页' },
+      endPage: { type: 'integer', description: '含结束页，与 startPage 同用，续读时保留相同页码范围' },
+    },
     run: (args, io) => read(args, io, true),
+  },
+  {
+    name: 'sjtu_document_outline',
+    description: '查看 PDF 书签或逐页标题预览。无固定页码时返回标题或段落位置。',
+    parameters: listParams,
+    run: (args, io) => browse(args, io, false),
+  },
+  {
+    name: 'sjtu_search_document',
+    description: '按字面关键词搜索单份文档，返回命中页码、片段、全文字符位置。',
+    parameters: {
+      ...listParams,
+      query: { type: 'string', required: true, description: '文档内关键词，忽略大小写，最长 256 字' },
+    },
+    run: (args, io) => browse(args, io, true),
   },
   {
     name: 'sjtu_export_resource',

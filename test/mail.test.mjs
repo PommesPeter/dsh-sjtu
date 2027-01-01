@@ -8,6 +8,8 @@ import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import tools, { sendDraft } from '../services/mail.mjs';
 import { createIO } from '../runtime.mjs';
+import { createResourceStore } from '../services/resource-refs.mjs';
+import { downloadSource } from '../services/resource-files.mjs';
 
 const calls = Object.fromEntries(tools.map((tool) => [tool.name.slice('sjtu_mail_'.length), tool.run]));
 const draft = { to: 'one@example.org,two@example.net', subject: '主题', text: '第一行\n第二行' };
@@ -235,6 +237,41 @@ test('terminal requires a fresh explicit confirmation, sends the reviewed snapsh
   consent = true;
   assert.equal((await sendDraft(draftId, io)).sent, true);
   await assert.rejects(sendDraft(draftId, io), /不存在|提交/);
+  assert.equal(smtp.mock.callCount(), 1);
+});
+
+test('a referenced draft verifies the frozen copy and uses its original attachment name at review', async (t) => {
+  const io = await setup(t);
+  io.account = () => 'test';
+  io.refs = createResourceStore().bind(io);
+  const src = await io.save('资料.txt', new Response('old'));
+  const ref = await downloadSource(src, 'canvas', io);
+  const result = await calls.draft({ ...draft, attachmentRefs: [ref] }, io);
+  assert.equal(result.sent, false);
+  assert.equal(result.copies, undefined);
+  const copy = join(io.home, 'downloads', result.attachments);
+  await writeFile(copy, 'new');
+  let reviewed = 0;
+  tty(t, (code, preview) => {
+    reviewed++;
+    assert.match(preview, /资料\.txt/);
+    assert.ok(!preview.includes(result.draftId));
+    return code;
+  });
+  const smtp = t.mock.method(nodemailer, 'createTransport', () => ({
+    close() {},
+    async sendMail(message) {
+      assert.equal(message.attachments[0].filename, '资料.txt');
+      assert.equal(message.attachments[0].content.toString(), 'old');
+      return { accepted: message.to, rejected: [] };
+    },
+  }));
+  await assert.rejects(sendDraft(result.draftId, io), { code: 'SJTU_RESOURCE_CHANGED' });
+  assert.equal(smtp.mock.callCount(), 0);
+  assert.equal(reviewed, 0);
+  await writeFile(copy, 'old');
+  assert.equal((await sendDraft(result.draftId, io)).sent, true);
+  assert.equal(reviewed, 1);
   assert.equal(smtp.mock.callCount(), 1);
 });
 

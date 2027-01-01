@@ -16,9 +16,14 @@ import {
 import { mkdir, open, unlink, stat } from 'node:fs/promises';
 import { CookieJar } from 'tough-cookie';
 
-export class ServiceError extends Error {}
-export function fail(message) {
-  throw new ServiceError(message);
+export class ServiceError extends Error {
+  constructor(message, code = 'SJTU_SERVICE') {
+    super(message);
+    this.code = code;
+  }
+}
+export function fail(message, code) {
+  throw new ServiceError(message, code);
 }
 export const home = join(homedir(), '.dsh-sjtu');
 const require = createRequire(import.meta.url);
@@ -530,13 +535,13 @@ export function browserJar(cookies) {
   return jar;
 }
 
-export async function saveDownload(dir, filename, response, signal, expectedBytes, video = false) {
+export async function saveDownload(dir, filename, response, signal, expectedBytes, video = false, digests) {
   const downloads = join(dir, 'downloads');
   await mkdir(downloads, { recursive: true, mode: 0o700 });
-  return saveFile(downloads, filename, response, signal, expectedBytes, video);
+  return saveFile(downloads, filename, response, signal, expectedBytes, video, digests);
 }
 
-async function saveFile(directory, filename, response, signal, expectedBytes, video = false) {
+async function saveFile(directory, filename, response, signal, expectedBytes, video = false, digests) {
   if (!response.ok || (!response.body && response.status !== 200)) fail('下载接口未返回文件。');
   const name = String(filename)
     .split(/[\\/]/)
@@ -550,6 +555,7 @@ async function saveFile(directory, filename, response, signal, expectedBytes, vi
     fail(err.code === 'EEXIST' ? '同名文件已存在，请先移走原文件。' : '无法创建下载文件。'),
   );
   let bytes = 0;
+  const hash = digests && !video ? createHash('sha256') : null;
   try {
     if (response.body) {
       for await (const chunk of response.body) {
@@ -557,12 +563,14 @@ async function saveFile(directory, filename, response, signal, expectedBytes, vi
         bytes += chunk.length;
         if (bytes > (video ? 4096 : 512) * 1024 ** 2)
           fail(`单文件超过 ${video ? '4 GiB' : '512 MiB'}，请在官网直接下载。`);
+        hash?.update(chunk);
         await handle.writeFile(chunk);
       }
     }
     signal.throwIfAborted();
     if (typeof expectedBytes === 'number' && bytes !== expectedBytes) fail('下载不完整，请重试。');
     await handle.close();
+    if (hash) digests.set(path, hash.digest('hex'));
     return { path, bytes };
   } catch (err) {
     await handle.close();
@@ -593,6 +601,7 @@ const SHARED_IO_KEYS = [
 
 export function createIO(signal, config = settings(), dir = home, transport = globalThis.fetch) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const digests = new Map();
   async function sendRequest(baseSignal, input, init = {}) {
     const url = new URL(input);
     if (
@@ -633,13 +642,18 @@ export function createIO(signal, config = settings(), dir = home, transport = gl
       status: config.status,
       account: config.account,
       withSignal(nextSignal) {
-        return makeView(nextSignal, view);
+        const next = makeView(nextSignal, view);
+        // Keep injected service adapters when transferring work to a shared task.
+        if (view.campus !== campus) next.campus = view.campus;
+        if (view.fetch !== request) next.fetch = view.fetch;
+        return next;
       },
       async exportFile(directory, filename, response, expectedBytes) {
         if (!isAbsolute(directory) || !(await stat(directory).catch(() => null))?.isDirectory())
           fail('请选择已有的绝对目录。');
         return saveFile(directory, filename, response, activeSignal, expectedBytes);
       },
+      savedDigest: (path) => digests.get(path),
       save: (filename, response, expectedBytes) =>
         saveDownload(
           dir,
@@ -648,6 +662,7 @@ export function createIO(signal, config = settings(), dir = home, transport = gl
           activeSignal,
           expectedBytes,
           response.url.startsWith('https://live.sjtu.edu.cn/'),
+          digests,
         ),
     };
     if (sourceObj) {

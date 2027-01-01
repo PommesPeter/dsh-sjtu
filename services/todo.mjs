@@ -33,7 +33,7 @@ const day = 86400000;
 const shanghaiOffset = 8 * 3600000;
 const midnight = (date) => Date.parse(`${date}T00:00:00+08:00`);
 
-function range(time) {
+export function todoRange(time) {
   if (!time) return [Infinity, Infinity];
   if (time.kind === 'span') return [Date.parse(time.start), Date.parse(time.end)];
   if (time.kind === 'allDay') return [midnight(time.startDate), midnight(time.endDate) + day];
@@ -43,7 +43,7 @@ function range(time) {
 
 function checkTime(time, io) {
   if (time?.kind === 'span') {
-    const [start, end] = range(time);
+    const [start, end] = todoRange(time);
     const nextMidnight = (Math.floor((start + shanghaiOffset) / day) + 1) * day - shanghaiOffset;
     if (end <= start || end > nextMidnight)
       io.fail('时段结束须晚于开始，最晚可到上海时间次日零点。跨日请用 allDay。');
@@ -51,12 +51,15 @@ function checkTime(time, io) {
   if (time?.kind === 'allDay' && time.endDate < time.startDate) io.fail('结束日期不能早于开始日期。');
 }
 
-function personalItems(io) {
+export function personalItems(io) {
   const path = join(io.home, 'todos.sqlite');
   if (!existsSync(path)) return [];
   const db = new DatabaseSync(path, { readOnly: true, timeout: 3000 });
   try {
-    return db.prepare('SELECT data FROM todos').all().map((row) => JSON.parse(row.data));
+    return db
+      .prepare('SELECT data FROM todos')
+      .all()
+      .map((row) => JSON.parse(row.data));
   } finally {
     db.close();
   }
@@ -112,15 +115,16 @@ async function query(args, io) {
   for (const item of tasks.concat(assignments.map(canvasItem))) {
     if (completed !== undefined && item.status !== (completed ? 'done' : 'open')) continue;
     if (!`${item.title} ${item.notes} ${item.group?.label ?? ''}`.toLowerCase().includes(keyword)) continue;
-    const [start, end] = range(item.time);
+    const [start, end] = todoRange(item.time);
     // 截止是一个时间点；时段和全天为左闭右开区间。不限时间时，未排期的条目排在最后。
     if (startAt || endAt) {
       if (!item.time || start >= until || (item.time.kind === 'due' ? end < from : end <= from)) continue;
     }
     matches.push({ start, item });
   }
-  matches.sort((a, b) =>
-    a.start - b.start || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id),
+  matches.sort(
+    (a, b) =>
+      a.start - b.start || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id),
   );
   const warnings = [];
   if (canvasState.configured) {
@@ -155,6 +159,10 @@ async function save(args, io) {
     io.fail('请检查个人待办 ID、标题（1–200 字）、备注（最多 10000 字）、颜色和时间格式。时刻须含时区。');
   const { id, title, notes, time, completed, color } = parsed.data;
   checkTime(time, io);
+  return updatePersonal({ id, title, notes, time, completed, color }, io);
+}
+
+function updatePersonal({ id, title, notes, time, completed, color }, io) {
   return writePersonal(io, (db) => {
     // 串行读取与修改，避免另一进程的更新丢失。异常关闭连接时 SQLite 回滚未提交的写入。
     db.exec('BEGIN IMMEDIATE');
@@ -162,11 +170,11 @@ async function save(args, io) {
     if (id && !row) io.fail('个人待办不存在。');
     const old = row && JSON.parse(row.data);
     const now = new Date().toISOString();
-    const done = completed ?? (old?.status === 'done');
+    const done = completed ?? old?.status === 'done';
     const item = {
       id: id ?? randomUUID(),
       source: 'personal',
-      title,
+      title: title ?? old.title,
       notes: notes ?? old?.notes ?? '',
       time: time === undefined ? (old?.time ?? null) : time,
       status: done ? 'done' : 'open',
@@ -174,8 +182,9 @@ async function save(args, io) {
       createdAt: old?.createdAt ?? now,
     };
     if (color || old?.color) item.color = color ?? old.color;
-    db.prepare('INSERT INTO todos (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data')
-      .run(item.id, JSON.stringify(item));
+    db.prepare(
+      'INSERT INTO todos (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
+    ).run(item.id, JSON.stringify(item));
     db.exec('COMMIT');
     return { item };
   });
@@ -196,8 +205,23 @@ function schedule(kind, ...fields) {
 
 export default [
   {
+    name: 'sjtu_set_todo_completed',
+    description: '按 UUID 标记个人待办完成或重新打开，保留标题、时间、颜色和备注。Canvas 作业只读。',
+    parameters: {
+      id: { type: 'string', required: true, description: '个人待办 UUID' },
+      completed: { type: 'boolean', required: true, description: 'true 标为完成，false 重新打开个人待办' },
+    },
+    async run({ id, completed }, io) {
+      if (typeof id === 'string' && id.startsWith('canvas:')) io.fail('Canvas 作业只读。');
+      if (!z.uuid().safeParse(id).success || typeof completed !== 'boolean')
+        io.fail('请输入个人待办 UUID 和完成状态。');
+      return updatePersonal({ id, completed }, io);
+    },
+  },
+  {
     name: 'sjtu_query_todos',
-    description: '按时间查询本机个人待办和只读 Canvas 作业缓存。范围匹配重叠事项，未排期事项仅在不限时间时返回。',
+    description:
+      '按时间查询本机个人待办和只读 Canvas 作业缓存。范围匹配重叠事项，未排期事项仅在不限时间时返回。',
     parameters: {
       query: { type: 'string', description: '标题、备注或课程名关键词，最多 500 字' },
       completed: { type: 'boolean', description: 'true 已完成，false 明确未完成，省略包含未知状态' },
@@ -216,7 +240,8 @@ export default [
       title: { type: 'string', required: true, description: '标题，1–200 字' },
       notes: { type: 'string', description: '备注，最多 10000 字，传空字符串清除' },
       time: {
-        description: 'due 截止；span 上海同日时段，最晚到次日零点。时刻用带时区的 ISO 8601。allDay 为上海日期 YYYY-MM-DD，含结束日。传 null 清除。',
+        description:
+          'due 截止；span 上海同日时段，最晚到次日零点。时刻用带时区的 ISO 8601。allDay 为上海日期 YYYY-MM-DD，含结束日。传 null 清除。',
         oneOf: [
           schedule('due', 'at'),
           schedule('span', 'start', 'end'),

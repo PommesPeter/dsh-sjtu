@@ -1,21 +1,11 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { login } from './auth.mjs';
-import { stripClassroomCookies, stripClassroomCookiesFromStore } from './campus.mjs';
-import {
-  createIO,
-  fail,
-  groups,
-  home,
-  resolveStore,
-  serviceEnvState,
-  ServiceError,
-  settings,
-} from './runtime.mjs';
 
 const usage = `上海交大校园服务 · dsh-sjtu
 用法：dsh plugin --profile web exec dsh-sjtu <命令>
+  doctor [--profile desktop|web] [--host-version 版本] [--json] [--online]
+                                          离线诊断；--online 验证 Canvas 与研究生课表连接
   status                                  查看本机配置状态
   login                                   交互选择要配置的服务
   login campus                            一次 jAccount 登录，四个校园站点共用
@@ -30,10 +20,15 @@ const usage = `上海交大校园服务 · dsh-sjtu
   server                                  使用 SJTU_VAULT_KEY 与 ~/.dsh-sjtu/web/accounts.bin
   memory                                  仅进程内存，跨进程不可见（CLI 不支持）`;
 
-export async function runCli(
-  [action, service, option, ...rest],
-  { env = process.env, dir = home, entry, sendDraftImpl, loginImpl = login } = {},
-) {
+export async function runCli(argv, options = {}) {
+  const [action, service, option, ...rest] = argv;
+  if (action === 'doctor') {
+    const { doctorCli } = await import('./services/doctor.mjs');
+    return doctorCli(argv.slice(1), options);
+  }
+  const { createIO, fail, groups, home, resolveStore, serviceEnvState, settings } =
+    await import('./runtime.mjs');
+  const { env = process.env, dir = home, entry, sendDraftImpl, loginImpl } = options;
   if (rest.length) fail(usage);
   if (action === undefined || action === '--help' || action === 'help') {
     console.log(usage);
@@ -46,6 +41,7 @@ export async function runCli(
       return;
     }
     case 'login': {
+      const { stripClassroomCookiesFromStore } = await import('./campus.mjs');
       if (option && !(service === 'shuiyuan' && option === '--write')) fail(usage);
       if (service && Object.hasOwn(groups, service) && serviceEnvState(service, env).managed) {
         fail('此项由服务器环境变量管理，请在部署端更新。');
@@ -53,7 +49,7 @@ export async function runCli(
       const { store } = resolveStore(env, { allowMemory: false, dir, entry });
       const before =
         (!service || service === 'canvas') && !serviceEnvState('campus', env).managed ? store.read() : null;
-      await loginImpl(service, option, store, env);
+      await (loginImpl ?? (await import('./auth.mjs')).login)(service, option, store, env);
       if (
         !serviceEnvState('campus', env).managed &&
         (service === 'canvas' || (!service && store.read().CANVAS_TOKEN !== before?.CANVAS_TOKEN))
@@ -63,6 +59,7 @@ export async function runCli(
       return;
     }
     case 'logout': {
+      const { stripClassroomCookies } = await import('./campus.mjs');
       if (service && !Object.hasOwn(groups, service)) fail(usage);
       const { store } = resolveStore(env, { allowMemory: false, dir, entry });
       if (!service) store.clear();
@@ -85,7 +82,10 @@ export async function runCli(
     case 'send': {
       const { store } = resolveStore(env, { allowMemory: false, dir, entry });
       const sendDraft = sendDraftImpl ?? (await import('./services/mail.mjs')).sendDraft;
-      const result = await sendDraft(service, createIO(new AbortController().signal, settings(store, env), dir));
+      const result = await sendDraft(
+        service,
+        createIO(new AbortController().signal, settings(store, env), dir),
+      );
       console.log(JSON.stringify(result));
       return;
     }
@@ -104,14 +104,19 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    console.error(
-      error instanceof ServiceError
-        ? error.message
-        : error.name === 'ExitPromptError'
-          ? '已取消。'
-          : '操作失败，请检查网络、凭据与本机环境。',
-    );
-    process.exitCode = 1;
-  });
+  runCli(process.argv.slice(2))
+    .then((result) => {
+      if (result?.ok === false) process.exitCode = 1;
+    })
+    .catch(async (error) => {
+      const { ServiceError } = await import('./runtime.mjs').catch(() => ({}));
+      console.error(
+        ServiceError && error instanceof ServiceError
+          ? error.message
+          : error.name === 'ExitPromptError'
+            ? '已取消。'
+            : '操作失败，请检查网络、凭据与本机环境。',
+      );
+      process.exitCode = 1;
+    });
 }

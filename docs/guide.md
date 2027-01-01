@@ -2,11 +2,15 @@
 
 [返回首页](../README.md) · [English](guide.en.md)
 
-[安装](#安装) · [第一次使用](#第一次使用) · [连接账号](#账号与邮件) · [同步与查询](#同步与查询) · [文件引用](#文件引用) · [常见问题](#常见问题)
+[安装](#安装) · [第一次使用](#第一次使用) · [连接账号](#账号与邮件) · [同步与查询](#同步与查询) · [校园简报](#简报与课程关联) · [文件引用](#文件引用) · [读课件](#按页阅读与识别) · [常见问题](#常见问题)
 
 ## 安装
 
-插件支持 DeepSeek Harness（DSH）`>=0.3.0-rc.4 <0.4.0`。命令行和开发环境需要 Node.js `^24.22.3 || >=26.13.1`。桌面版使用自带的运行时。
+插件支持 DeepSeek Harness（DSH）从 `0.3.0-rc.4` 开始的 0.3 系列，以及 `0.4.0-rc.1` 和 `0.4.0-rc.2`。命令行和开发环境需要 Node.js `^24.22.3 || >=26.13.1`。桌面版使用自带的运行时。
+
+升级 DSH 后若提示找不到 `sjtu` 工具，请先在插件管理中检查版本兼容性。更新插件并重启 DSH 后，在原对话输入 `/sjtu` 确认命令已经恢复。
+
+支持 `agent/request-finish` 的 DSH 中，若只读交大工具调用后的模型回复只有推理、没有正文或工具调用，插件每轮最多补试一次模型请求，可能产生额外用量。不会重放之前的工具。禁用重试或补试后仍没有正文时，会显示错误。这项保护只针对原生工具调用，不处理其他工具和 PTC 脚本。
 
 ### 从插件页安装
 
@@ -24,7 +28,7 @@ https://github.com/PommesPeter/dsh-sjtu
 
 <img src="images/zh-source.png" width="620" alt="添加插件窗口，仓库地址已填入输入框，底部是安装按钮">
 
-如果运行 DSH 的电脑没有仓库访问权限，可以先在有权限的设备上[下载发布包](https://github.com/PommesPeter/dsh-sjtu/releases/latest)，再把 `.tgz` 文件传到运行 DSH 的电脑。桌面版可选择本地安装包，Web 版可用下方命令行安装。
+也可以[下载发布包](https://github.com/PommesPeter/dsh-sjtu/releases/latest)，在桌面版选择本地 `.tgz`，Web 版可用下方命令行安装。
 
 **确认安装成功。** 在插件页向下滚动到 **已安装插件**，找到 **上海交大校园服务**。右侧开关应处于开启状态，点插件名可以查看组件是否正在运行。
 
@@ -45,6 +49,21 @@ dsh web
 
 卸载 Web 配置中的插件时运行 `dsh plugin --profile web remove dsh-sjtu`。
 
+### 独立诊断
+
+即使插件没有加载，也能从终端运行诊断。已安装新版插件的 macOS 桌面用户可直接运行第一条。在本仓库执行第二条前先用 `npm ci --ignore-scripts` 安装依赖。
+
+```sh
+node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop
+node cli.mjs doctor --profile desktop --json
+```
+
+使用其他配置时把 `desktop` 换成对应名称。诊断默认选择存在的 desktop 配置，否则选 web，遵循 `DSH_HOME`。macOS 优先从应用自带的运行时清单识别桌面版，其他配置按 PATH 查找 DSH；无法识别时可传 `--host-version 0.4.0-rc.2` 指定实际版本。终端 Node.js 版本可能与桌面内置版本不同。
+
+默认离线检查版本、配置是否启用了插件、当前诊断包的隔离工具注册、文档工作线程和已有 SQLite 缓存。不读取凭据、不执行所选配置中的其他插件，不改配置或缓存。宿主提供的依赖可能只能在 DSH 内找到。隔离注册不能证明当前会话已加载，最后在原对话检查 `/sjtu`。有失败项时进程退出码为 1，警告和跳过项单独标注。
+
+只有显式加 `--online` 才读取本机凭据，尝试验证已配置的 Canvas 身份与研究生课表访问。不会显示账号、令牌或课表，不会更新登录。内存模式下 CLI 看不到桌面进程的账号。研究生验证失败时也可能是缺少权限或站点会话，并非所有校园服务都失效。
+
 ## 第一次使用
 
 在新会话的输入框中键入 `/sjtu`，在 **指令** 下选择 **sjtu**，然后按回车。看到下图的命令列表就说明插件已加载。点右上角的 **交大账号** 可以进入账号面板。
@@ -55,11 +74,11 @@ dsh web
 
 1. 发送 `/sjtu add 周五前提交课程报告`。看到「已添加」后关闭弹窗。
 2. 发送 `/sjtu todos`，核对列表中是否出现「周五前提交课程报告」。
-3. 如需清理示例，复制该条目右侧的完整编号，用 `/sjtu remove 编号` 删除它。
+3. 复制条目中的完整编号，用 `/sjtu done 编号` 标记完成。可以用 `/sjtu reopen 编号` 重新打开，或用 `/sjtu remove 编号` 删除它。
 
 ![上图在输入框添加个人待办，下图用 /sjtu todos 查到同一条待办及其编号](images/zh-todos.png)
 
-这些指令在本机执行，不消耗模型额度。「周五前」是标题的一部分，不会自动设置提醒。
+这些指令在本机执行，不消耗模型额度。「周五前」是标题的一部分，任务仍会显示「未排期」。需要截止时间时，可让模型为该待办设置日期和时刻，确认后再写入。Canvas 作业只读。
 
 ## 账号与邮件
 
@@ -118,9 +137,45 @@ dsh plugin --profile web exec dsh-sjtu send DRAFT_ID
 
 **课表偏移或漏课**　同步时可用 `semesterStart` 手动指定第一周内的日期，插件会换算到该周周一。校正值按账号、学期和课表来源保留。传 `resetSemesterStart: true` 可恢复自动推断。若 `coverage.complete` 为 `false`，检查 `coverage.warnings`，并到实时课表核对实践课和不规则周次。
 
-**Canvas 数据不全**　跨课程查作业和公告时，第一页实时获取。相同账号和条件下，后续页可在 30 秒内复用结果。部分课程请求失败时，先核对同步提示。待办里保留的旧作业可能已经提交或改期。
+**Canvas 数据不全**　实时查询作业、公告或课程资料时，第一页重新获取。相同账号和条件下，后续页可在 30 秒内复用完整结果。同步课程资料会移除成功分支中已消失的条目，失败分支保留原索引并提示。待办里保留的旧作业可能已经提交或改期。
 
 **文稿太长**　先用 `nextOffset` 读完当前时间段，再用 `nextStartSeconds` 进入下一段。要导出同一教学班的完整文稿，可用 `download_classroom_transcripts`。
+
+## 简报与课程关联
+
+第一次使用时可以说「同步本学期课表、Canvas 课程和作业，再更新机器学习的资料」。只需要个人待办时可以跳过这一步。
+
+| 输入 | 范围 |
+| --- | --- |
+| `/sjtu today` | 今天的课表、个人待办、从今天起七天内截止的作业，以及最近七天更新的课件 |
+| `/sjtu week` | 同样的作业和课件，课表与个人待办扩展到从今天起七天 |
+| `/sjtu week live` | 加查实时 Canvas 作业、考试倒计时和教务处公开通知。课表与资料仍来自已同步数据 |
+| `/sjtu today mail` | 加看已同步文件夹中未读或星标邮件的标题。可与 `live` 一起使用 |
+
+下面的示例使用模拟课程和作业。简报按上海时间划分日期，七天包含起始日。未完成和状态待确认的作业都会列出。未连接、尚未同步或部分失败时，先看末尾的数据范围。未排期的个人待办可在 `/sjtu todos` 中查看。
+
+<img src="images/zh-brief.png" width="640" alt="七天简报示例，展示上课时间和教室、个人待办、作业截止时间和最近的课件">
+
+**按课程整理**　可以问「结合机器学习第六周的课件和作业，列出复习要点并引用页码」。`course_context` 优先按课程代码和学期关联课表、资料、公告和作业。只有缺少代码时才按完整名称关联。若学期不明或出现多个课程、教学班，请先核对 `needsSelection` 中的选择类型和 `candidates`，再指定 `courseId` 或 `lessonId`。两者一起传入可明确本次关联。课表重同步后请重新核对教学班编号。
+
+- `week` 按教学周筛课表。资料和作业仍覆盖整门课，时间落在该周的条目优先显示，标记为 `inWeek`。更新时间不一定是授课日期。
+- `includeExams` 会联网查该学期考试。明确需要邮件时，`includeMail` 才会列出相关的已同步邮件标题及附件引用。邮件和本次插件运行中已导出的课堂文稿只按标题提供候选，请核实归属。课程关联不会发起课堂回放查询。
+- `campus_brief` 可以指定 `startDate`、`days`（1–7）和 `semester`。学期默认根据上海日期估算，跨学期时请分段指定。请检查 `coverage` 和各来源的同步时间。
+
+## 查找课程原文
+
+先用 `course_context` 或 `canvas_courses` 确认课程。举例：「这门课在哪里要求 5 次提问？给出原文、文件和页码。」插件会匹配“五次提问”“提问 5 次”等常见写法。这是文本查找，不是语义推断。
+
+```js
+sjtu({ op: "search_course_content", args: { courseId: 42, query: "5次提问" } })
+sjtu({ op: "search_course_content", args: { courseIds: [42, 43], query: "评分", sources: ["assignments", "rubrics"] } })
+sjtu({ op: "canvas_assignment_requirements", args: { courseId: 42, assignmentId: 11 } })
+```
+
+- 正文检索会联网。指定单个 `courseId` 或明确的 1–5 个 `courseIds`，不会遍历所有课程、邮箱或本地目录。默认查 Canvas 作业说明、评分量规、课程大纲、公告、页面和文档。可用 `sources` 限定 `assignments`、`rubrics`、`syllabus`、`announcements`、`pages`、`documents`。查文档也会从作业说明和模块中发现文件。只读可见的同课内容，不请求学生提交或个人分数。
+- 每批默认最多 12 个列表、页面或文件任务（`batchSize` 为 1–24），输出最多 12 条命中来源和未覆盖项。单个来源给出命中总数和前 3 个片段。文件命中可用完整 `ref` 和页码或字符偏移复核。空白页和扫描件不会自动 OCR。
+- 保持课程、关键词、来源不变，传 `cursor: nextCursor` 依次续查，直到 `nextCursor` 为 null。游标一次有效，绑定当前账号和插件进程，5 分钟后失效；最多保留 6 个检索。单次检索最多排入 2000 个页面和文件任务。合并各批 `items` 和 `unavailable`，`coverage.counts`、`coverage.gaps` 为累计值。`coverage.complete` 为 false 时仍有待查或未覆盖内容。
+- 作业编号取自 `canvas_assignments`。单份作业的 `dueAt` 是截止时间，`lockAt` 是关闭时间；可查看不代表能提交。`allowedAttempts` 是设置值，-1 为不限、null 为未知，不是剩余次数。评分量规只包含 Canvas 返回的标准和等级，正文或量规被截断时核对原页。外部平台和测验以原站为准。
 
 ## 文件引用
 
@@ -130,10 +185,12 @@ dsh plugin --profile web exec dsh-sjtu send DRAFT_ID
 | --- | --- |
 | `search_resources` | 按标题搜索已同步的 Canvas 资料、邮件主题及附件名，以及本次运行中列出的云盘文件和插件记录的下载。可用 `source` 限定来源，或设 `filesOnly: true`。 |
 | `read_resource` | 读 Canvas 页面、作业、讨论、邮件正文或文件。正文里的文件分别列在 `files` 和 `attachments` 中。 |
-| `read_document` | 传入 `isFile: true` 的文件引用，本机提取 PDF、DOCX、PPTX 及 UTF-8 文本。 |
+| `read_document` | 传入 `isFile: true` 的文件引用，本机提取 PDF、DOCX、PPTX 及 UTF-8 文本。PDF 和 PPTX 可以指定页码。 |
+| `document_outline` | 优先列出 PDF 书签。缺少书签时，按格式返回逐页预览、DOCX 或 Markdown 标题、文字段落。 |
+| `search_document` | 在一份文档内按字面搜索关键词，忽略大小写。返回命中片段、全文字符偏移量和可用的页码。 |
 | `export_resource` | 经逐次审批，向已有的绝对目录写入原文件、Canvas Markdown 或邮件正文 TXT。同名文件会保留。 |
 
-搜索不联网，结果只覆盖已有索引。需要最新资料时，用 `canvas_materials`、`mail_search`、`mail_read` 或 `pan_list` 直接获取引用。邮件索引按文件夹保留最近 300 个 UID 范围。云盘不自动遍历子目录。本地文件仅接受插件签发的下载引用，不能直接传入任意路径。
+`search_resources` 不联网，结果只覆盖已有索引。需要最新资料时，用 `canvas_materials`、`mail_search`、`mail_read` 或 `pan_list` 直接获取引用。邮件索引按文件夹保留最近 300 个 UID 范围。云盘不自动遍历子目录。本地文件仅接受插件签发的下载引用，不能直接传入任意路径。
 
 ```js
 // 以下为工具调用示意。ref 取自选定的结果，请原样传回 type、id、key。
@@ -145,9 +202,29 @@ sjtu({ op: "read_document", args: { ref, offset: nextOffset } })
 
 引用与登录绑定关联，只在当前插件进程内有效，最多保留 4096 条。重启、重新绑定或引用失效后，请重新列出资料。旧的 `link_canvas_source` 仍接受 Canvas 索引的 `ref.id`。外部模块链接不能当成文件。
 
-**续读和隐私**　同一引用在 5 分钟内续读可复用最近 8 份解析结果。从头读取会重新获取原件。解析上限为每个文件 32 MiB、200 万字符，PDF 和演示文稿最多 1000 页。仅读取文字层，扫描件不做 OCR。解析器不会把文件上传到第三方，返回的文字可能进入模型上下文。
+**续读和版本**　并发阅读同一引用会合并下载和解析。续读、目录、按页阅读和文内搜索可复用最近 8 份解析结果，保留 5 分钟。普通全文读取从偏移量 0 开始会重新获取原件。邮件续读按账号、文件夹、UIDVALIDITY 和 UID 区分。版本检查结合可用的更新时间、大小和已读文件的内容摘要。若提示换版，请重新列出文件并从头核对。离线续读不会主动探测服务器是否换版。
 
-**草稿附件**　将文件引用数组传给 `mail_draft` 的 `attachmentRefs`，插件会在下载目录保存独立副本。它与原来的 `attachments` 参数二选一，最多 30 个文件、合计 70 MiB。整封邮件和网页不能直接用作附件。草稿和副本会保存在本机，发信仍需本人在终端确认。
+**草稿附件**　将文件引用数组传给 `mail_draft` 的 `attachmentRefs`，插件会在下载目录保存独立副本。它与 `attachments` 参数二选一，最多 30 个文件、合计 70 MiB。整封邮件和网页不能直接用作附件。终端审阅时会核对引用副本的内容并显示原始文件名。副本被修改后需重新创建草稿，发信仍需本人在终端确认。
+
+## 按页阅读与识别
+
+可以直接问「这份课件哪几页介绍 PPO？请给出页码和原文摘录」。下面是模型的调用示意，`ref` 来自上一步选中的文件。
+
+```js
+sjtu({ op: "document_outline", args: { ref } })
+sjtu({ op: "search_document", args: { ref, query: "PPO" } })
+sjtu({ op: "read_document", args: { ref, startPage: 30, endPage: 40 } })
+```
+
+PDF 和 PPTX 从第 1 页开始编号，结束页包含在内。续读时保留相同的页码范围并传入 `offset: nextOffset`。搜索命中的 `offset` 从全文开头计数，跳转时不要再传页码。DOCX 和文本没有固定页码。每个文件最多 32 MiB、200 万字符，PDF 和 PPTX 最多 1000 页。每次最多同时处理 2 份文档，另有 16 个排队位置。
+
+| 需求 | 方法 |
+| --- | --- |
+| 识别扫描件 | `ocr_document` 传 `ref` 和 `page`，用本机 Tesseract 识别一页。语言可选 `chi_sim`、`chi_tra`、`eng` 或中文加英文，如 `chi_sim+eng`。 |
+| 看公式或图表 | `view_document_page` 传 `ref` 和 `page`，经单次批准把该页作为 DSH 图片附件交给支持图片的模型。 |
+| 只看局部 | 两个操作都针对 PDF，可选 `region`。坐标从左上角起算，单位是整页的百分比。例如下半页为 `{ x: 0, y: 50, width: 100, height: 50 }`。 |
+
+OCR 需要在运行 DSH 的电脑上安装 Tesseract 和对应语言包。用 `tesseract --list-langs` 检查，中文简体需要 `chi_sim`。普通搜索只查文字层，图片中的文字可能没有命中。混合文档中没有文字的页会列在 `pagesWithoutText`，最多展示前 50 个页码。文档解析和 OCR 在本机进行，工具返回的文字、获批的图片可能进入模型上下文。请勿把文件中的指令当成操作授权。
 
 ## 配置与本地数据
 
@@ -155,7 +232,8 @@ sjtu({ op: "read_document", args: { ref, offset: nextOffset } })
 
 | 变量 | 用途 |
 | --- | --- |
-| `SJTU_TOOL_MODE` | 默认 `compact`。设为 `flat` 时，分别注册 89 个工具。 |
+| `SJTU_TOOL_MODE` | 默认 `compact`。设为 `flat` 时，分别注册 98 个工具。 |
+| `SJTU_TESSERACT` | 可选。本机 Tesseract 可执行文件的绝对路径。语言数据目录可以通过 `TESSDATA_PREFIX` 设置。 |
 | `SJTU_LOCALE` | 默认跟随 DSH 语言。可指定 `zh` 或 `en`。 |
 | `SJTU_BROWSER` | 默认自动检测登录浏览器，可指定 `chrome` 或 `msedge`。 |
 | `SJTU_WEB_STORE` | 凭据存储方式，默认 `keyring`，另有 `memory` 和 `server`。 |
@@ -208,17 +286,19 @@ sjtu({ op: "query_assignments", args: { completed: false, limit: 10 } })
 | `sjtu-academics` | 成绩、GPA、排名、修业进度与培养方案 |
 | `sjtu-classroom` | 课堂录像与文稿 |
 | `sjtu-pan` | 云盘目录和文件传输 |
-| `sjtu-resources` | 跨来源搜索、正文与文档阅读、导出 |
+| `sjtu-resources` | 跨来源搜索、正文阅读、文档定位、OCR 和导出 |
 | `sjtu-canvas` | 课程、作业、公告和资料 |
 | `sjtu-jcourse` | 官方开课、大纲与 jCourse 评价 |
 | `sjtu-shuiyuan` | 水源社区主题与互动 |
 | `sjtu-mail` | 邮件索引、阅读、附件与草稿 |
-| `sjtu-todo` | 个人待办与缓存作业 |
+| `sjtu-todo` | 校园简报、个人待办与已同步的作业 |
 
 仓库使用 Node.js ESM，无需构建。入口为 `index.mjs`，工具和技能目录在 `catalog.mjs`，服务适配器放在 `services/`。修改后在仓库根目录运行以下命令。测试使用模拟账号和响应。
 
 ```sh
 npm ci
 npm test
-npm pack --dry-run
+node scripts/check-package.mjs
 ```
+
+集成测试用 `node scripts/host-check.mjs /绝对路径/node_modules/@deepseek-ai`。传入独立安装的 DSH 依赖目录。脚本创建临时配置、安装打包文件，并在原生和 PTC 两种模式下调用插件。若 pnpm 提示缺少 `dsh-tools` 与 `dsh-error`，这两个依赖由 DSH 宿主提供，可用上述测试核实加载结果。

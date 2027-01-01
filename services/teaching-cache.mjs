@@ -1,5 +1,6 @@
 // Local timetable snapshots and occurrence expansion adapted from Dela's sjtu/timetable.
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { readGraduateSchedule } from './teaching-graduate.mjs';
 import { readUndergraduateSchedule } from './teaching-schedule.mjs';
@@ -150,19 +151,21 @@ async function fetchTerm(io, semester, source) {
         const courseName = row.kcmc.trim();
         const { weeks: weekNumbers, irregular: irregularWeeks } = parseWeeks(row.zcd);
         if (irregularWeeks.length > 0) {
-          warnings.push(
-            `${courseName}：存在无法按常规展开的周次（${row.zcd}），离线课表可能不完整。`,
-          );
+          warnings.push(`${courseName}：存在无法按常规展开的周次（${row.zcd}），离线课表可能不完整。`);
         }
         const rawPeriods = row.jcs || row.jc || '';
         const { spans, irregular: irregularPeriods } = parsePeriods(rawPeriods);
         if (irregularPeriods.length > 0) {
-          warnings.push(
-            `${courseName}：存在无法解析的节次（${rawPeriods}），离线课表可能不完整。`,
-          );
+          warnings.push(`${courseName}：存在无法解析的节次（${rawPeriods}），离线课表可能不完整。`);
         }
+        const details = {
+          courseCode: row.kch?.trim(),
+          className: row.jxbmc?.trim(),
+          teacher: row.xm?.trim(),
+        };
         if (spans.length === 0) {
           items.push({
+            ...details,
             courseName,
             classroom: row.cdmc,
             weekday: Number(row.xqj),
@@ -173,6 +176,7 @@ async function fetchTerm(io, semester, source) {
         } else {
           for (const [startPeriod, endPeriod] of spans) {
             items.push({
+              ...details,
               courseName,
               classroom: row.cdmc,
               weekday: Number(row.xqj),
@@ -196,14 +200,29 @@ async function fetchTerm(io, semester, source) {
     }
   }
   const term = await readGraduateSchedule(io, semester);
-  const items = term.items.map(({ courseName, classroom, weekday, startPeriod, endPeriod, weekNumbers }) => ({
-    courseName,
-    classroom,
-    weekday,
-    startPeriod,
-    endPeriod,
-    weekNumbers,
-  }));
+  const items = term.items.map(
+    ({
+      courseName,
+      courseCode,
+      className,
+      teacher,
+      classroom,
+      weekday,
+      startPeriod,
+      endPeriod,
+      weekNumbers,
+    }) => ({
+      courseName,
+      courseCode,
+      className,
+      teacher,
+      classroom,
+      weekday,
+      startPeriod,
+      endPeriod,
+      weekNumbers,
+    }),
+  );
   const startCandidates = term.semesterStartCandidates ?? [];
   return {
     source: 'graduate',
@@ -232,7 +251,12 @@ async function withCache(io, action) {
       synced_at TEXT NOT NULL, semester_start TEXT, lessons TEXT NOT NULL,
       PRIMARY KEY (account, semester)
     ) STRICT`);
-    const cols = new Set(db.prepare('PRAGMA table_info(timetable)').all().map((c) => c.name));
+    const cols = new Set(
+      db
+        .prepare('PRAGMA table_info(timetable)')
+        .all()
+        .map((c) => c.name),
+    );
     if (!cols.has('warnings')) {
       db.exec("ALTER TABLE timetable ADD COLUMN warnings TEXT NOT NULL DEFAULT '[]'");
     }
@@ -332,8 +356,7 @@ export const syncSchedule = tool(
         throw err;
       }
     });
-    const warning =
-      result.syncWarnings[0] ?? (!result.semesterStart ? missingStart : undefined);
+    const warning = result.syncWarnings[0] ?? (!result.semesterStart ? missingStart : undefined);
     return {
       semester,
       source: term.source,
@@ -379,6 +402,10 @@ function occurrences(row, range, warnings) {
         source: 'course',
         lessonId: index + 1,
         title: lesson.courseName,
+        ...(lesson.courseCode && { courseCode: lesson.courseCode }),
+        ...(lesson.className && { className: lesson.className }),
+        ...(lesson.teacher && { teacher: lesson.teacher }),
+        week,
         startAt: new Date(begin).toISOString(),
         endAt: new Date(finish).toISOString(),
         location: lesson.classroom ?? null,
@@ -386,6 +413,20 @@ function occurrences(row, range, warnings) {
     }
   }
   return items.sort((a, b) => a.startAt.localeCompare(b.startAt));
+}
+
+export async function cachedTerm(io, semester) {
+  const account = accountId(io);
+  const path = join(io.home, 'timetable.sqlite');
+  if (!existsSync(path)) return;
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  try {
+    // Older snapshots lack the optional warnings and manual_starts columns.
+    return db.prepare('SELECT * FROM timetable WHERE account = ? AND semester = ?').get(account, semester);
+  } finally {
+    db.close();
+  }
 }
 
 export const querySchedule = tool(
@@ -400,38 +441,36 @@ export const querySchedule = tool(
   }),
   async ({ semester = currentSemester(), ...input }, io) => {
     const range = queryRange(input, io);
-    const account = accountId(io);
-    const row = await withCache(io, (db) =>
-      db
-        .prepare(
-          'SELECT synced_at, semester_start, lessons, warnings FROM timetable WHERE account = ? AND semester = ?',
-        )
-        .get(account, semester),
-    );
-    const warnings = [];
-    if (!row) {
-      warnings.push('本账号尚未同步该学期课表，请先使用 sjtu_sync_schedule。');
-    } else {
-      try {
-        const stored = JSON.parse(row.warnings || '[]');
-        if (Array.isArray(stored)) warnings.push(...stored);
-      } catch {}
-      if (!row.semester_start && !warnings.some((w) => w.includes('互相矛盾'))) {
-        warnings.push(missingStart);
-      }
-    }
-    const items = row?.semester_start ? occurrences(row, range, warnings) : [];
-    const finalWarnings = dedupeWarnings(warnings);
-    return {
-      semester,
-      timezone: 'Asia/Shanghai',
-      items,
-      freshness: { kind: 'cached', ...(row && { syncedAt: row.synced_at }) },
-      coverage: {
-        scope: `cached_lessons:${semester}`,
-        complete: finalWarnings.length === 0,
-        ...(finalWarnings.length > 0 && { warnings: finalWarnings }),
-      },
-    };
+    const row = await cachedTerm(io, semester);
+    return expandTimetable(row, semester, range);
   },
 );
+
+export function expandTimetable(row, semester, range) {
+  const warnings = [];
+  if (!row) {
+    warnings.push('本账号尚未同步该学期课表，请先使用 sjtu_sync_schedule。');
+  } else {
+    try {
+      const stored = JSON.parse(row.warnings || '[]');
+      if (Array.isArray(stored)) warnings.push(...stored);
+    } catch {}
+    if (!row.semester_start && !warnings.some((w) => w.includes('互相矛盾'))) {
+      warnings.push(missingStart);
+    }
+  }
+  const items = row?.semester_start ? occurrences(row, range, warnings) : [];
+  const finalWarnings = dedupeWarnings(warnings);
+  return {
+    semester,
+    timezone: 'Asia/Shanghai',
+    semesterStart: row?.semester_start ?? null,
+    items,
+    freshness: { kind: 'cached', ...(row && { syncedAt: row.synced_at }) },
+    coverage: {
+      scope: `cached_lessons:${semester}`,
+      complete: finalWarnings.length === 0,
+      ...(finalWarnings.length > 0 && { warnings: finalWarnings }),
+    },
+  };
+}

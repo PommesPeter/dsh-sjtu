@@ -69,8 +69,10 @@ export function accountManager(env = process.env) {
   });
   const versions = Object.fromEntries(Object.keys(groups).map((k) => [k, 0]));
   const resources = createResourceStore();
+  const courseSearches = new Map();
   const bump = (key) => {
     resources.clear(key);
+    if (key === 'canvas') courseSearches.clear();
     if (Object.hasOwn(versions, key)) versions[key] += 1;
   };
   const access = campusAccess(store, env);
@@ -289,9 +291,17 @@ export function accountManager(env = process.env) {
     try {
       stop.throwIfAborted();
       if (action === 'sync') {
-        const result = await mailTools
-          .find((t) => t.name === 'sjtu_mail_sync')
-          .run({ folder: 'INBOX' }, { signal: stop, fail, mailCache, secret: config().secret });
+        const snapshot = captureApproval(['mail']);
+        const io = {
+          signal: stop,
+          fail,
+          mailCache,
+          secret: snapshot.config.secret,
+          account: snapshot.config.account,
+        };
+        io.refs = resources.bind(io, snapshot.services);
+        const result = await mailTools.find((t) => t.name === 'sjtu_mail_sync').run({ folder: 'INBOX' }, io);
+        if (!verifyApproval(snapshot)) fail('邮箱绑定已更改，请重新同步。');
         if (!result.ok || !result.folders[0]) fail('收件箱同步未完成，请检查邮箱连接后重试。');
         const { cached, previews } = result.folders[0].coverage;
         return { ...status(), message: `收件箱已同步 ${cached} 封邮件的标题，其中 ${previews} 封有预览。` };
@@ -456,6 +466,7 @@ export function accountManager(env = process.env) {
     mailCache,
     classroomCache,
     canvasActivityCache,
+    courseSearches,
     resources,
     captureApproval,
     verifyApproval,

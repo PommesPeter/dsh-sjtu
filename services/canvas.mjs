@@ -13,10 +13,14 @@ import {
 } from './canvas-api.mjs';
 import jwc from './canvas-jwc.mjs';
 import cache from './canvas-cache.mjs';
+import requirements from './canvas-requirements.mjs';
+import searchCourseContent from './course-search.mjs';
 export { CANVAS_CACHE_META, cachedAssignments, cachedAssignmentsState } from './canvas-cache.mjs';
 export { createCanvasActivityCache } from './canvas-api.mjs';
 
 export default [
+  requirements,
+  searchCourseContent,
   {
     name: 'sjtu_canvas_courses',
     description: '实时查询交大 Canvas 课程，可按名称、课程代码或学期检索。',

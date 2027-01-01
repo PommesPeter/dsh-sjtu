@@ -4,6 +4,7 @@ import { defineTool, ToolArgsError, validateArgs } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-error';
 import canvas, { cachedAssignments, cachedAssignmentsState } from './services/canvas.mjs';
 import resources, { exposeResources } from './services/resources.mjs';
+import overview from './services/course-context.mjs';
 import todo from './services/todo.mjs';
 import { campusCommand } from './commands.mjs';
 import community, { changes as communityChanges } from './services/community.mjs';
@@ -14,6 +15,7 @@ import { join } from 'node:path';
 import pan, { changes as panChanges, captureUploadSnapshot, verifyUploadMetadata } from './services/pan.mjs';
 import { createIO, home, ServiceError } from './runtime.mjs';
 import { accountManager, accountPath } from './accounts.mjs';
+import { installAnswerGuard } from './services/answer-guard.mjs';
 import {
   buildCatalog,
   buildSystemGuidance,
@@ -35,8 +37,10 @@ const status = {
 };
 
 const APPROVAL_OPS = new Set([
+  'sjtu_view_document_page',
   'sjtu_export_resource',
   'sjtu_save_todo',
+  'sjtu_set_todo_completed',
   'sjtu_remove_todo',
   'sjtu_link_shuiyuan_topic',
   'sjtu_link_canvas_source',
@@ -49,10 +53,13 @@ function toolkit(signal, accounts, configOverride) {
   io.mailCache = accounts.mailCache;
   io.classroomCache = accounts.classroomCache;
   io.canvasActivityCache = accounts.canvasActivityCache;
+  io.courseSearches = accounts.courseSearches;
   return io;
 }
 
 function approvalServices(entry, args) {
+  if (entry.op === 'campus_brief' || entry.op === 'course_context')
+    return args.includeMail ? ['canvas', 'campus', 'mail'] : ['canvas', 'campus'];
   if (entry.domain === 'resources' || args.attachmentRefs) {
     const services = new Set(args.attachmentRefs ? ['mail'] : []);
     for (const ref of args.attachmentRefs ?? [args.ref]) {
@@ -89,6 +96,37 @@ function formatApprovalBinding(snapshot, en) {
 
 function operationKind(entry, opArgs) {
   return entry && (entry.approval || entry.mutates || opArgs?.directory !== undefined) ? 'edit' : 'read';
+}
+
+function renderResult(op, value) {
+  const blocks = [{ type: 'text', text: JSON.stringify(value) }];
+  if (op === 'view_document_page' && value.image?.attachmentId)
+    blocks.push({ type: 'image', attachment: value.image });
+  return blocks;
+}
+
+async function pageImageSaver(ctx, exec, io) {
+  const attachments = ctx.get('attachments');
+  const llm = ctx.get('llm');
+  const route = exec.agent?.session?.requestHeader?.()?.config;
+  const provider = route?.provider ?? exec.agent?.options?.provider;
+  const modelId = route?.model ?? exec.agent?.options?.model;
+  if (!attachments?.saveImage || !llm?.resolveModelInfo || !provider || !modelId)
+    io.fail('当前 DSH 无可用图片通道，请改用文字或本机 OCR。', 'SJTU_IMAGE_UNAVAILABLE');
+  if (attachments.imageLimits?.mediaTypes && !attachments.imageLimits.mediaTypes.includes('image/png'))
+    io.fail('当前 DSH 不接受 PNG，请使用文字或本机 OCR。', 'SJTU_IMAGE_UNAVAILABLE');
+  const model = await llm.resolveModelInfo(provider, modelId, exec.signal);
+  if (!model?.inputModalities?.includes('image'))
+    io.fail('当前模型不支持图片，请选择视觉模型或使用本机 OCR。', 'SJTU_IMAGE_UNAVAILABLE');
+  return async (data, name) => {
+    io.checkBinding();
+    try {
+      return await attachments.saveImage({ data, name, mediaType: 'image/png' });
+    } catch {
+      exec.signal.throwIfAborted();
+      io.fail('当前 DSH 无法保存此页图片，请缩小选区或使用 OCR。', 'SJTU_IMAGE_UNAVAILABLE');
+    }
+  };
 }
 
 class CampusError extends HarnessError {}
@@ -272,20 +310,43 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
   }
   try {
     // Resolve and consume refs against the same credential generation, even across CLI logouts.
-    const usesRefs = entry.domain === 'resources' || frozenArgs.attachmentRefs ||
-      ['canvas_materials', 'search_canvas_sources', 'canvas_read', 'canvas_assignments',
-       'canvas_announcements', 'canvas_download', 'pan_list', 'pan_download', 'mail_read',
-       'mail_search', 'mail_sync', 'mail_attachment', 'download_plan', 'download_classroom_transcripts'].includes(entry.op);
+    const usesRefs =
+      entry.domain === 'resources' ||
+      frozenArgs.attachmentRefs ||
+      entry.op === 'campus_brief' ||
+      entry.op === 'course_context' ||
+      [
+        'canvas_materials',
+        'canvas_assignment_requirements',
+        'search_course_content',
+        'refresh_canvas_courses',
+        'refresh_canvas_course',
+        'refresh_assignments',
+        'search_canvas_sources',
+        'canvas_read',
+        'canvas_assignments',
+        'canvas_announcements',
+        'canvas_download',
+        'pan_list',
+        'pan_download',
+        'mail_read',
+        'mail_search',
+        'mail_sync',
+        'mail_attachment',
+        'download_plan',
+        'download_classroom_transcripts',
+      ].includes(entry.op);
     if (!binding && usesRefs) {
       binding = accounts.captureApproval(approvalServices(entry, frozenArgs));
     }
     const io = toolkit(signal, accounts, binding?.config);
     io.refs = accounts.resources.bind(io, binding?.services);
-    io.checkBinding = () => {
-      signal.throwIfAborted();
+    io.checkBinding = (requestSignal = signal) => {
+      requestSignal.throwIfAborted();
       if (binding && !accounts.verifyApproval(binding)) io.fail('账号绑定已变更，请重新查询资料。');
     };
     if (uploadSnapshot?.exists) io.uploadSnapshot = uploadSnapshot;
+    if (entry.op === 'view_document_page') io.savePageImage = await pageImageSaver(ctx, exec, io);
     const result = await entry.spec.run(structuredClone(frozenArgs), io);
     signal.throwIfAborted();
     if (usesRefs) io.checkBinding();
@@ -294,7 +355,7 @@ async function runOperation(ctx, accounts, entry, opArgs, exec, lang) {
     return JSON.parse(JSON.stringify(output));
   } catch (error) {
     signal.throwIfAborted();
-    if (error instanceof ServiceError) throw new CampusError(error.message, 'SJTU_SERVICE');
+    if (error instanceof ServiceError) throw new CampusError(error.message, error.code);
     throw new CampusError(
       needsApproval
         ? en
@@ -331,7 +392,7 @@ function registerFlat(ctx, entry, accounts, getLang) {
       description: desc,
       output: {
         schema: { type: 'object', properties: {}, additionalProperties: true },
-        render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],
+        render: (_, value) => renderResult(entry.op, value),
       },
       isConcurrencySafe: (args) => entry.concurrencySafe && args?.directory === undefined,
       presentCall: (args) => ({
@@ -357,7 +418,9 @@ function registerCompact(ctx, catalog, accounts, getLang) {
     },
     op: {
       type: 'string',
-      description: en ? 'Show the full parameter schema for one operation.' : '查看单个操作的完整参数 Schema。',
+      description: en
+        ? 'Show the full parameter schema for one operation.'
+        : '查看单个操作的完整参数 Schema。',
     },
     query: {
       type: 'string',
@@ -365,7 +428,9 @@ function registerCompact(ctx, catalog, accounts, getLang) {
     },
     schema: {
       type: 'boolean',
-      description: en ? 'Include full parameter schemas in domain/query results.' : '为 domain/query 结果附带完整参数 Schema，默认 false。',
+      description: en
+        ? 'Include full parameter schemas in domain/query results.'
+        : '为 domain/query 结果附带完整参数 Schema，默认 false。',
     },
   };
 
@@ -426,7 +491,9 @@ function registerCompact(ctx, catalog, accounts, getLang) {
       return {
         query: helpArgs.query,
         count: matches.length,
-        operations: matches.map((entry) => describeOperation(entry, { schema: includeSchema, lang: activeLang })),
+        operations: matches.map((entry) =>
+          describeOperation(entry, { schema: includeSchema, lang: activeLang }),
+        ),
       };
     }
     const systemOps = catalog.byDomain.get('system') ?? [];
@@ -467,7 +534,7 @@ function registerCompact(ctx, catalog, accounts, getLang) {
       },
       output: {
         schema: { type: 'object', properties: {}, additionalProperties: true },
-        render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],
+        render: (input, value) => renderResult(catalog.resolve(input?.op)?.op, value),
       },
       isConcurrencySafe: (input) => {
         if (isHelpOp(input?.op)) return true;
@@ -545,7 +612,17 @@ export function apply(ctx) {
     });
   });
 
-  const local = [status, ...resources, ...canvas, ...teaching, ...community, ...mail, ...pan, ...todo];
+  const local = [
+    status,
+    ...overview,
+    ...resources,
+    ...canvas,
+    ...teaching,
+    ...community,
+    ...mail,
+    ...pan,
+    ...todo,
+  ];
   const rawEntries = [
     ...local.map((spec) => ({ spec, approval: APPROVAL_OPS.has(spec.name) })),
     ...[...communityChanges, ...panChanges].map((spec) => ({ spec, approval: true })),
@@ -566,6 +643,7 @@ export function apply(ctx) {
 
   let locale;
   const getLang = () => (locale ? locale.get() : detectLocale(undefined));
+  installAnswerGuard(ctx, catalog, getLang);
 
   const mountTools = () => {
     disposeAll(toolDisposers);
@@ -579,7 +657,29 @@ export function apply(ctx) {
     if (!commandScope) return;
     if (typeof commandDisposer === 'function') commandDisposer();
     commandDisposer = commandScope.commands.register(
-      campusCommand(local, (signal) => toolkit(signal, accounts), getLang),
+      campusCommand(
+        local,
+        (signal, action, args) => {
+          const services =
+            action === 'today' || action === 'week'
+              ? approvalServices({ op: 'campus_brief' }, args)
+              : action === 'todos'
+                ? ['canvas']
+                : [];
+          if (!services.length) return toolkit(signal, accounts);
+          const snapshot = accounts.captureApproval(services);
+          const io = toolkit(signal, accounts, snapshot.config);
+          // Slash commands render plain text. Use the captured mail identity without issuing references.
+          if (services.includes('mail'))
+            io.mailOwner = accounts.resources.bind(io, snapshot.services).owner('mail');
+          io.checkBinding = () => {
+            signal?.throwIfAborted();
+            if (!accounts.verifyApproval(snapshot)) io.fail('账号绑定已变更，请重新查询。');
+          };
+          return io;
+        },
+        getLang,
+      ),
     );
   };
 

@@ -22,6 +22,8 @@ You can also select a downloaded `.tgz` file. Web profiles support [CLI installa
 
 After installing, enter `/sjtu` in chat to list the commands. Try `/sjtu news 考试` to filter the latest page of academic notices for exams.
 
+Missing `/sjtu` after an upgrade? Run `dsh-sjtu doctor --profile desktop` in a terminal. See [Standalone diagnostics](docs/guide.en.md#standalone-diagnostics) if the executable is not on your PATH.
+
 ## Connect accounts
 
 Enter `/sjtu login` or open **Settings → SJTU Accounts** and follow the [illustrated account setup](docs/guide.en.md#accounts-and-mail). Enter credentials in the account panel or the university sign-in page. Keep passwords, tokens and cookies out of chat.
@@ -39,7 +41,11 @@ Campus Sign-In opens a browser on the computer running DeepSeek Harness. The win
 
 ## Example prompts
 
+- **Trace a requirement.** Where does this course mention “five questions”? Search assignments, rubrics, announcements and slides. Quote the source, cite pages and list unread files.
+- **Check submission rules.** What formats can I submit? Show the grading rubric and distinguish the due date from the closing date.
 - **Compare documents.** Find the project requirements in Canvas and email attachments and compare their deadlines.
+- **Find the right slides.** Which pages explain PPO? Cite the page for each formula and explain it in plain language.
+- **Prepare for class.** Collect my week six Machine Learning schedule, files, announcements and outstanding assignments. Let me choose if multiple sections match.
 - **Timetable.** Which classes next Tuesday are only ten minutes apart? Show me both classrooms side by side.
 - **Review a lecture.** Find last week’s Data Structures recording. Summarize minutes 15–30 and include a timestamp for each point.
 - **Choose a course.** Compare the Data Structures syllabus with the last two years of jCourse reviews. Separate grading requirements from student feedback.
@@ -54,17 +60,21 @@ Commands you enter directly in chat run without a model call.
 | `/sjtu` | Show help |
 | `/sjtu login` | Open account settings |
 | `/sjtu status` | List configured services |
+| `/sjtu today` | Show today’s classes and tasks, assignments due within seven days and recent files |
+| `/sjtu week` | Show the seven days starting today |
 | `/sjtu news` | Show recent academic notices, optionally filtered by keyword |
 | `/sjtu add Return library books` | Create a personal task |
 | `/sjtu todos` | List personal tasks and synced Canvas assignments, optionally filtered by keyword |
+| `/sjtu done <UUID>` | Complete a personal task. Use `/sjtu reopen <UUID>` to reopen it |
 | `/sjtu remove <UUID>` | Delete a personal task using its full ID |
 
-`/sjtu todos` reads a local snapshot. For current deadlines, ask “Refresh Canvas assignments and list anything due in the next seven days that I haven’t submitted.”
+Briefs use Shanghai time and synced data by default. Enter `/sjtu week live` for current Canvas deadlines, exams and academic notices. Append `mail` to include synced unread or starred subjects. See [Briefs and course matching](docs/guide.en.md#briefs-and-course-matching).
 
 ## Data and permissions
 
 - DeepSeek Harness **requests approval each time** the model writes to an online service, changes personal tasks or exports to a directory you specify. Changes on jCourse do not affect official university enrollment.
 - The model **can only save email drafts**. Before sending, review the recipients, message and attachments in your [local terminal](docs/guide.en.md#sending-mail) and confirm.
+- Documents are parsed locally. Scanned PDFs can use a local Tesseract installation. Sharing a page or crop with a vision model requires your approval each time. See [Reading pages and scans](docs/guide.en.md#reading-pages-and-scans).
 - Credentials are encrypted by default. Timetable and Canvas caches are separate per account. **Personal tasks, downloads and drafts** are shared within the same OS user account. Disconnecting a service leaves those files in place.
 - Your model provider may receive course material, email and other tool results. Use a trusted personal instance.
 

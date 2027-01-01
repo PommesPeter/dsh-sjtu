@@ -35,6 +35,7 @@ function registry({ approval, mode, localePreference, envLocale } = {}) {
 
   try {
     apply({
+      on,
       tools: {
         register(tool) {
           assert(!tools.has(tool.name), `duplicate tool ${tool.name}`);
@@ -99,6 +100,11 @@ function registry({ approval, mode, localePreference, envLocale } = {}) {
     sections,
     commands,
     emitted,
+    emit,
+    finish(payload) {
+      const [handler] = listeners.get('agent/request-finish');
+      return handler(payload, () => 'delegate');
+    },
     get skillInvalidations() {
       return skillInvalidations;
     },
@@ -110,6 +116,51 @@ function registry({ approval, mode, localePreference, envLocale } = {}) {
 }
 
 const exec = { agent: {}, callId: 'plugin-check', signal: new AbortController().signal };
+
+test('only a reasoning-only stop after an SJTU read retries once per turn, without replaying tools', async () => {
+  for (const mode of ['compact', 'flat']) {
+    const host = registry({ mode, localePreference: 'zh' });
+    const session = {};
+    const agent = { session, inbox: { nextStep: [] } };
+    const call = (op, step = 1) => host.emit('session/event', session, {
+      type: 'tool/call',
+      data: {
+        turn: 1, step, name: mode === 'flat' ? 'sjtu_' + op : 'sjtu',
+        arguments: JSON.stringify(mode === 'flat' ? {} : { op, args: {} }),
+      },
+    });
+    let id = 0;
+    const attempt = (options = {}, extra, step = 2) => {
+      const attemptId = String(++id);
+      const send = (frame) => host.emit('agent/assistant-stream', { agent, frame: { ...frame, attemptId } });
+      send({ type: 'start', turn: 1, step });
+      send({ type: 'chunk', chunk: { type: 'block-end', block: { type: 'reasoning' } } });
+      if (extra) send({ type: 'chunk', chunk: extra });
+      return host.finish({ agent, attemptId, signal: exec.signal, reason: { kind: 'stop' }, ...options });
+    };
+
+    assert.equal(await attempt(), 'delegate');
+    call('save_todo');
+    assert.equal(await attempt(), 'delegate');
+    call('search_document');
+    assert.equal(await attempt(), 'delegate'); // mixed step includes a write
+    call('search_document', 2);
+    assert.equal(await attempt(), 'delegate'); // not the following step
+    assert.equal(await attempt({ signal: AbortSignal.abort() }, null, 3), 'delegate');
+    assert.equal(await attempt({ reason: { kind: 'error' } }, null, 3), 'delegate');
+    assert.equal(await attempt({}, { type: 'text-delta', text: '第 5 页' }, 3), 'delegate');
+    assert.equal(await attempt({}, { type: 'tool-call-delta' }, 3), 'delegate');
+    assert.equal(await attempt({ agent: { session: {} } }, null, 3), 'delegate');
+    agent.inbox.nextStep.push({});
+    assert.equal(await attempt({}, null, 3), 'delegate');
+    agent.inbox.nextStep.pop();
+    await assert.rejects(attempt({ retryPolicy: { maxRetries: 0 } }, null, 3), /没有返回正文/);
+    assert.deepEqual(await attempt({}, null, 3), { kind: 'retry' });
+    await assert.rejects(attempt({}, null, 3), /没有返回正文/);
+    host.emit('session/event', session, { type: 'turn/end', data: { turn: 1 } });
+    assert.equal(await attempt({}, null, 3), 'delegate');
+  }
+});
 
 test('compact mode registers only 1 tool (sjtu), 10 bundled skills and 1 systemPrompt section', async () => {
   const compact = registry({ localePreference: 'zh' });
@@ -131,7 +182,7 @@ test('compact mode registers only 1 tool (sjtu), 10 bundled skills and 1 systemP
   }
 
   const flat = registry({ mode: 'flat', localePreference: 'zh' });
-  assert.equal(flat.tools.size, 89);
+  assert.equal(flat.tools.size, 98);
   assert(!flat.tools.has('sjtu_dela_doctor'));
   const compactBytes = Buffer.byteLength(
     JSON.stringify(
@@ -900,7 +951,7 @@ test('cross-manager serverVault reconnect invalidates approval, prompt omits key
   assert.equal(panOut.trim(), 'OK');
 });
 
-test('all 89 operations localize parameter descriptions across en -> zh -> en and expose jCourse Zod help constraints', async () => {
+test('all 98 operations localize parameter descriptions across en -> zh -> en and expose jCourse Zod help constraints', async () => {
   const cjk = /[\u4e00-\u9fff]/;
   const collectDescriptions = (node, out = []) => {
     if (!node || typeof node !== 'object') return out;
@@ -997,13 +1048,13 @@ test('all 89 operations localize parameter descriptions across en -> zh -> en an
           }
         }
       }
-      assert.equal(count, 89);
-      assert.equal(totalDescs, 257);
+      assert.equal(count, 98);
+      assert.equal(totalDescs, 295);
       if (lang === 'en') assert.deepEqual(leaks, []);
     };
 
     const checkFlat = (lang) => {
-      assert.equal(flat.tools.size, 89);
+      assert.equal(flat.tools.size, 98);
       const leaks = [];
       let totalDescs = 0;
       let zhCount = 0;
@@ -1016,9 +1067,9 @@ test('all 89 operations localize parameter descriptions across en -> zh -> en an
           }
         }
       }
-      assert.equal(totalDescs, 257);
+      assert.equal(totalDescs, 295);
       if (lang === 'en') assert.deepEqual(leaks, []);
-      else assert.equal(zhCount, 257);
+      else assert.equal(zhCount, 295);
     };
 
     // en -> zh -> en

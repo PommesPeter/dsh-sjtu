@@ -1,29 +1,18 @@
 // Parse untrusted data outside the DSH event loop. No filesystem extraction, external
-// references, macros, rendering, or cloud parsing. Only text is returned to the host.
+// references, macros, or cloud parsing. Only requested text or a single image leaves the worker.
 import { parentPort, workerData } from 'node:worker_threads';
 import { extname } from 'node:path';
 import { SaxesParser } from 'saxes';
 import { fromBufferPromise } from 'yauzl';
+import { textTypes } from './document-formats.mjs';
 
 const ceiling = 2_000_000;
-const data = Buffer.from(workerData.bytes);
+const data = Buffer.from(workerData.bytes.buffer, workerData.bytes.byteOffset, workerData.bytes.byteLength);
 const extension = extname(workerData.filename).toLowerCase();
 const decode = (bytes) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-const textTypes = new Set([
-  '.txt',
-  '.md',
-  '.markdown',
-  '.csv',
-  '.tsv',
-  '.json',
-  '.log',
-  '.tex',
-  '.yaml',
-  '.yml',
-]);
 
-function check(condition) {
-  if (!condition) throw new Error('Invalid format or size');
+function check(condition, code = 'invalid') {
+  if (!condition) throw Object.assign(new Error('Invalid format or size'), { reason: code });
 }
 
 function parseXml(xml, visitor) {
@@ -38,7 +27,7 @@ async function office() {
   const parts = new Map();
   let remaining = 32 * 1024 ** 2;
   try {
-    check(zip.entryCount <= 5000);
+    check(zip.entryCount <= 5000, 'size');
     for await (const entry of zip.eachEntry()) {
       const name = entry.fileName;
       if (
@@ -47,11 +36,13 @@ async function office() {
         )
       )
         continue;
-      check(!parts.has(name) && !entry.isEncrypted() && entry.uncompressedSize <= remaining);
+      check(!parts.has(name));
+      check(!entry.isEncrypted(), 'encrypted');
+      check(entry.uncompressedSize <= remaining, 'size');
       const chunks = [];
       for await (const chunk of await zip.openReadStreamPromise(entry)) {
         remaining -= chunk.length;
-        check(remaining >= 0);
+        check(remaining >= 0, 'size');
         chunks.push(chunk);
       }
       parts.set(name, decode(Buffer.concat(chunks)));
@@ -103,16 +94,26 @@ async function office() {
     });
   }
   let size = 0;
+  const wordHeadings = [];
   const pages = order.map((part) => {
     const chunks = [];
     let inText = false;
+    let paragraph, level;
     const append = (s) => {
       size += s.length;
-      check(size <= ceiling);
+      check(size <= ceiling, 'size');
       chunks.push(s);
     };
     parseXml(parts.get(part), {
-      opentag({ local }) {
+      opentag({ local, attributes }) {
+        if (word && local === 'p') {
+          paragraph = { start: size, first: chunks.length };
+          level = undefined;
+        }
+        if (word && local === 'pStyle') {
+          const style = Object.values(attributes).find((a) => a.local === 'val')?.value;
+          level = Number(style?.match(/^(?:heading|标题)\s*([1-9])$/i)?.[1]) || undefined;
+        }
         if (local === 't') inText = true;
         if (local === 'tab') append('\t');
         if (local === 'br') append('\n');
@@ -125,20 +126,71 @@ async function office() {
       },
       closetag({ local }) {
         if (local === 't') inText = false;
-        if (local === 'p') append('\n');
+        if (local === 'p') {
+          if (word && paragraph && level && wordHeadings.length < 2001) {
+            const raw = chunks.slice(paragraph.first).join('');
+            const title = raw.trim();
+            if (title)
+              wordHeadings.push({
+                level,
+                title: title.slice(0, 280),
+                position: paragraph.start + raw.indexOf(title),
+              });
+          }
+          paragraph = level = undefined;
+          append('\n');
+        }
       },
     });
-    return chunks.join('').trim();
+    const raw = chunks.join('');
+    const content = raw.trim();
+    if (word && wordHeadings.length) {
+      const leading = raw.indexOf(content);
+      for (const h of wordHeadings) h.position -= leading;
+    }
+    return content;
   });
-  return word ? { text: pages[0], format: 'docx' } : paged(pages, 'pptx');
+  return word ? { text: pages[0], format: 'docx', headings: wordHeadings } : paged(pages, 'pptx');
 }
 
 function paged(pages, format) {
+  const pageStarts = [];
+  let cursor = 0;
+  const text = pages
+    .map((page, i) => {
+      pageStarts.push(cursor);
+      const chunk = '[' + (i + 1) + ']\n' + page;
+      cursor += chunk.length + 2;
+      return chunk;
+    })
+    .join('\n\n');
+  const emptyPages = pages.flatMap((s, i) => (s.trim() ? [] : [i + 1]));
   return {
     format,
     pages: pages.length,
-    text: pages.some((s) => s.trim()) ? pages.map((s, i) => '[' + (i + 1) + ']\n' + s).join('\n\n') : '',
+    pageStarts,
+    emptyPages,
+    text: emptyPages.length < pages.length ? text : '',
   };
+}
+
+async function pdfOutline(doc) {
+  const queue = [...((await doc.getOutline()) ?? [])].reverse();
+  const headings = [];
+  for (let seen = 0; queue.length && seen < 1000; seen++) {
+    const item = queue.pop();
+    if (item.items?.length) queue.push(...item.items.slice(0, 1000).reverse());
+    if (!item.title || !item.dest) continue;
+    try {
+      const dest = typeof item.dest === 'string' ? await doc.getDestination(item.dest) : item.dest;
+      const i = Number.isInteger(dest?.[0]) ? dest[0] : await doc.getPageIndex(dest[0]);
+      if (i >= 0 && i < doc.numPages)
+        headings.push({ page: i + 1, title: Array.from(item.title.slice(0, 280)).slice(0, 140).join('') });
+    } catch {
+      // Broken bookmarks must not make the entire PDF unreadable.
+    }
+  }
+  return headings;
 }
 
 async function pdf() {
@@ -151,7 +203,7 @@ async function pdf() {
     verbosity: 0,
   });
   try {
-    check(doc.numPages <= 1000);
+    check(doc.numPages <= 1000, 'size');
     const pages = [];
     let length = 0;
     for (let i = 1; i <= doc.numPages; i++) {
@@ -159,28 +211,71 @@ async function pdf() {
       const content = await page.getTextContent();
       const text = content.items.map((item) => (item.str ?? '') + (item.hasEOL ? '\n' : '')).join('');
       length += text.length;
-      check(length <= ceiling);
+      check(length <= ceiling, 'size');
       pages.push(text.trim());
       page.cleanup();
     }
-    return paged(pages, 'pdf');
+    return { ...paged(pages, 'pdf'), headings: await pdfOutline(doc).catch(() => []) };
   } finally {
     await doc.loadingTask.destroy();
   }
 }
 
+async function render({ page, region }) {
+  check(extension === '.pdf', 'preview_format');
+  check(data.subarray(0, 5).toString() === '%PDF-');
+  const { PDFiumLibrary } = await import('@hyzyla/pdfium');
+  const { PNG } = await import('pngjs');
+  const library = await PDFiumLibrary.init();
+  let doc;
+  try {
+    doc = await library.loadDocument(data);
+    const pages = doc.getPageCount();
+    check(pages <= 1000, 'size');
+    check(page >= 1 && page <= pages, 'page');
+    const selected = doc.getPage(page - 1);
+    const { originalWidth: w, originalHeight: h } = selected.getOriginalSize();
+    check(w > 0 && h > 0 && Number.isFinite(w + h), 'render');
+    const scale = Math.min(6, 2200 / Math.max(w, h));
+    check(Math.min(w, h) * scale >= 1, 'render');
+    const bitmap = await selected.render({ scale, render: 'bitmap', colorSpace: 'RGBA' });
+    const { x, y, width: dx, height: dy } = region ?? { x: 0, y: 0, width: 100, height: 100 };
+    const left = Math.floor((bitmap.width * x) / 100);
+    const top = Math.floor((bitmap.height * y) / 100);
+    const width = Math.ceil((bitmap.width * (x + dx)) / 100) - left;
+    const height = Math.ceil((bitmap.height * (y + dy)) / 100) - top;
+    check(width > 0 && height > 0 && width * height <= 5_000_000, 'render');
+    const pixels = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < height; i++) {
+      const begin = ((top + i) * bitmap.width + left) * 4;
+      pixels.set(bitmap.data.subarray(begin, begin + width * 4), i * width * 4);
+    }
+    const png = PNG.sync.write({ width, height, data: pixels });
+    return { pages, width, height, png };
+  } finally {
+    doc?.destroy();
+    library.destroy();
+  }
+}
+
 async function parse() {
   if (extension === '.pdf') return pdf();
-  if (['.docx', '.pptx'].includes(extension)) return office();
-  check(textTypes.has(extension));
+  if (['.docx', '.pptx'].includes(extension)) {
+    check(data.subarray(0, 4).toString('hex') !== 'd0cf11e0', 'encrypted');
+    return office();
+  }
+  check(textTypes.has(extension), 'unsupported');
   const text = decode(data);
   check(!text.includes('\0'));
   return { text, format: 'text' };
 }
 try {
-  const result = await parse();
-  check(result.text.length <= ceiling);
+  const result = workerData.preview ? await render(workerData.preview) : await parse();
+  if (!workerData.preview) check(result.text.length <= ceiling, 'size');
   parentPort.postMessage(result);
-} catch {
-  parentPort.postMessage(null);
+} catch (error) {
+  const encrypted = error.name === 'PasswordException' || /password required/i.test(error.message);
+  parentPort.postMessage({
+    failure: encrypted ? 'encrypted' : (error.reason ?? (workerData.preview ? 'render' : 'invalid')),
+  });
 }

@@ -2,11 +2,15 @@
 
 [Back to the README](../README.en.md) · [简体中文](guide.md)
 
-[Installation](#installation) · [First steps](#first-steps) · [Connect accounts](#accounts-and-mail) · [Syncing](#syncing-and-querying) · [File references](#file-references) · [Troubleshooting](#troubleshooting)
+[Installation](#installation) · [First steps](#first-steps) · [Connect accounts](#accounts-and-mail) · [Syncing](#syncing-and-querying) · [Briefs](#briefs-and-course-matching) · [File references](#file-references) · [Reading pages](#reading-pages-and-scans) · [Troubleshooting](#troubleshooting)
 
 ## Installation
 
-The plugin supports DeepSeek Harness (DSH) `>=0.3.0-rc.4 <0.4.0`. For the CLI and development, use Node.js `^24.22.3 || >=26.13.1`. Desktop includes its own runtime.
+The plugin supports the DeepSeek Harness (DSH) 0.3 series starting with `0.3.0-rc.4`, plus `0.4.0-rc.1` and `0.4.0-rc.2`. For the CLI and development, use Node.js `^24.22.3 || >=26.13.1`. Desktop includes its own runtime.
+
+If the `sjtu` tool disappears after a DSH upgrade, check version compatibility in the plugin manager. Update the plugin, restart DSH, then enter `/sjtu` in the original conversation to confirm the command is back.
+
+On hosts with `agent/request-finish`, a reasoning-only stop immediately after a read-only SJTU tool step triggers at most one extra model request per turn. This may incur additional usage. Previous tools are not replayed. If retries are disabled or the retry is still empty, the plugin reports an error. This applies only to native SJTU calls, not other tools or PTC scripts.
 
 ### Install from the Plugins page
 
@@ -24,7 +28,7 @@ https://github.com/PommesPeter/dsh-sjtu
 
 <img src="images/en-source.png" width="620" alt="The Add plugin dialog with the repository URL entered and the Install button highlighted">
 
-If the DSH computer cannot access the repository, [download the release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) on a device that has access and transfer the `.tgz` file to the DSH computer. Select the local archive on Desktop or use the Web CLI below.
+Alternatively, [download the release archive](https://github.com/PommesPeter/dsh-sjtu/releases/latest) and select the local `.tgz` file on Desktop or use the Web CLI below.
 
 **Check the installation.** Scroll down to **Installed plugins** and find **SJTU Campus Services**. The switch on the right should be on. Click the plugin name to check that the component is running.
 
@@ -45,6 +49,21 @@ To pin a release, append `#` and a release tag to the repository name. You can a
 
 To remove the plugin from the Web profile, run `dsh plugin --profile web remove dsh-sjtu`.
 
+### Standalone diagnostics
+
+Run diagnostics in a terminal even if DSH skipped the plugin. On macOS with this release installed in Desktop, use the first command. In a checkout, run `npm ci --ignore-scripts` before using the second.
+
+```sh
+node ~/.dsh/profiles/desktop/node_modules/dsh-sjtu/cli.mjs doctor --profile desktop
+node cli.mjs doctor --profile desktop --json
+```
+
+Use your profile name in place of `desktop`. The default is desktop when present, otherwise web. The CLI honors `DSH_HOME`. It checks the macOS app runtime manifest for Desktop and the DSH executable on PATH for other profiles. Supply the actual version with `--host-version 0.4.0-rc.2` if detection fails. Your terminal and the desktop app can use different Node.js versions.
+
+Offline checks cover version compatibility, bundle configuration, isolated registration of the diagnostic package, the document worker and existing SQLite caches. They do not read login credentials, run other profile plugins or modify configuration or caches. Some host dependencies are available only inside DSH. Confirm the live session with `/sjtu`; an isolated check does not prove that a running instance loaded the plugin. Failed checks set exit code 1. Warnings and skipped checks are reported separately.
+
+Only `--online` reads credentials and checks configured Canvas identity and graduate timetable access. It does not display account details, tokens or timetable data, or update credentials. The CLI cannot see accounts stored only in another process's memory. A graduate timetable warning may simply indicate missing permissions or a missing site session.
+
 ## First steps
 
 Type `/sjtu` in a new chat, select **sjtu** under **Commands**, then press Enter. The command list below confirms that the plugin loaded. Click **SJTU Accounts** in the upper right to connect a service.
@@ -55,11 +74,11 @@ Type `/sjtu` in a new chat, select **sjtu** under **Commands**, then press Enter
 
 1. Send `/sjtu add Submit the course report by Friday`. Close the confirmation after the task is added.
 2. Send `/sjtu todos` and check that the task appears.
-3. To remove the example, copy the full ID on the right and replace `<uuid>` in `/sjtu remove <uuid>` with it.
+3. Copy the full ID and replace `<uuid>` in `/sjtu done <uuid>` to complete the task. Use `/sjtu reopen <uuid>` to reopen it or `/sjtu remove <uuid>` to delete it.
 
 ![Adding a personal task in the composer and finding it with its ID in the /sjtu todos result](images/en-todos.png)
 
-These commands run locally without using model tokens. “By Friday” is part of the title and does not schedule a reminder.
+These commands run locally without using model tokens. “By Friday” stays in the title and the task is unscheduled. To add a deadline, tell the model the date and time and approve the change. Canvas assignments are read-only.
 
 ## Accounts and mail
 
@@ -118,9 +137,45 @@ Attachments and Pan uploads must be regular files in the plugin’s download dir
 
 **Missing or shifted classes.** Set `semesterStart` to a date in the first teaching week. The plugin uses that week’s Monday and saves the correction per account, semester and source. Pass `resetSemesterStart: true` to restore automatic inference. If `coverage.complete` is `false`, read `coverage.warnings` and check the live timetable for practical classes and irregular weeks.
 
-**Incomplete Canvas results.** Cross-course assignment and announcement queries fetch the first page live. With the same account and filters, later pages can reuse results for 30 seconds. Check sync warnings if some courses fail. Older assignments in your task list may have been submitted or rescheduled.
+**Incomplete Canvas results.** Live assignment, announcement and material queries fetch the first page again. With the same account and filters, later pages can reuse complete results for 30 seconds. A course sync removes missing items in successful sections and retains earlier data from failed sections with a warning. Older assignments may have been submitted or rescheduled.
 
 **Long transcripts.** Use `nextOffset` to finish the current time range, then `nextStartSeconds` to move to the next one. Use `download_classroom_transcripts` to export complete transcripts from the same class.
+
+## Briefs and course matching
+
+Start by asking “Sync my timetable, Canvas courses and assignments, then refresh the materials for Machine Learning.” Skip this step if you only use personal tasks.
+
+| Command | What it includes |
+| --- | --- |
+| `/sjtu today` | Today’s classes and tasks, assignments due in the next seven days and files updated in the past seven days |
+| `/sjtu week` | The same deadlines and files with seven days of classes and personal tasks |
+| `/sjtu week live` | Also fetch current Canvas assignments, exam countdowns and public academic notices. Classes and files still use synced data |
+| `/sjtu today mail` | Also show synced unread or starred mail subjects. You can combine `mail` with `live` |
+
+This example uses fictional data. Dates follow Shanghai time, including the first day of each window. Briefs list outstanding assignments and those with unknown submission status. Check the coverage notes for disconnected services, missing syncs and partial results. Open `/sjtu todos` for unscheduled tasks.
+
+<img src="images/en-brief.png" width="640" alt="Example weekly brief with classrooms, a personal task, assignment deadlines and a recent lecture file">
+
+**Review one course.** Try “Use the week six Machine Learning slides and assignments to make a study guide with page references.” The `course_context` tool uses course codes and terms to connect classes, files, announcements and assignments. It falls back to exact names when a code is missing. If the term is unclear or several sections match, check `needsSelection` and `candidates`, then pass `courseId` or `lessonId`. Supply both IDs to choose a pair for this request. Check lesson IDs again after syncing the timetable.
+
+- `week` filters scheduled classes. The tool keeps course-wide resources and deadlines, prioritizing entries dated that week with `inWeek`. An upload date may differ from a lecture date.
+- `includeExams` fetches exams online. Only request `includeMail` when you want matching synced subjects and attachment references. Mail and previously exported transcript files from this plugin process are title matches only. Verify the course before using them. This operation never queries the recording service.
+- `campus_brief` accepts `startDate`, `days` (1–7) and `semester`. The default term is estimated from the date in Shanghai. Query each term separately near a semester boundary. Check `coverage` and the sync times.
+
+## Find course evidence
+
+Identify the course using `course_context` or `canvas_courses`. Try “Where does this course require five questions? Quote the relevant text and include the file and page.” Search is textual, not semantic. Chinese count queries such as “5次提问” also match “五次提问” and “提问 5 次”.
+
+```js
+sjtu({ op: "search_course_content", args: { courseId: 42, query: "5次提问" } })
+sjtu({ op: "search_course_content", args: { courseIds: [42, 43], query: "grading", sources: ["assignments", "rubrics"] } })
+sjtu({ op: "canvas_assignment_requirements", args: { courseId: 42, assignmentId: 11 } })
+```
+
+- This is an online search. Specify one `courseId` or 1–5 explicit `courseIds`. It never crawls all courses, mail or local folders. All six sources are selected by default. Restrict `sources` to any of `assignments`, `rubrics`, `syllabus`, `announcements`, `pages` and `documents`. The document search also looks in modules and assignment descriptions for course file links. It does not request submissions or personal grades.
+- Each batch processes up to 12 listing, page and file jobs by default (`batchSize` 1–24). It returns up to 12 matching sources and gaps combined. Each matching source has a total and up to three excerpts. Check original files using the full `ref` with the page or character offset. Scans do not trigger OCR automatically.
+- Repeat with the same course IDs, query and sources and `cursor: nextCursor` until `nextCursor` is null. Cursors are single-use and bound to the account and plugin process for five minutes. Up to six searches are retained. A search queues at most 2,000 page and file jobs. Combine each batch’s `items` and `unavailable`; `coverage.counts` and `coverage.gaps` are cumulative. If `coverage.complete` is false, there is pending work or missing coverage.
+- Use the ID from `canvas_assignments`. A due date (`dueAt`) is not a closing date (`lockAt`). A readable assignment may no longer accept submissions. `allowedAttempts` is a setting (-1 unlimited, null unknown), not a personal remaining count. Only rubric criteria and levels returned by Canvas are shown. Check the original page for truncated results, external tools and quizzes.
 
 ## File references
 
@@ -130,10 +185,12 @@ Ask “Find the project requirements in Canvas and email, then compare the deadl
 | --- | --- |
 | `search_resources` | Search indexed Canvas titles, mail subjects and attachment names, recently listed Pan files and downloads registered by this plugin. Filter with `source` or `filesOnly: true`. |
 | `read_resource` | Read Canvas pages, assignments, discussions, email bodies or files. Look for nested refs under `files` or `attachments`. |
-| `read_document` | Pass a file ref with `isFile: true` for local extraction of PDF, DOCX, PPTX and UTF-8 text. |
+| `read_document` | Pass a file ref with `isFile: true` for local extraction of PDF, DOCX, PPTX and UTF-8 text. PDFs and PPTX files support page ranges. |
+| `document_outline` | List PDF bookmarks, page previews, DOCX or Markdown headings or paragraph previews where available. |
+| `search_document` | Search one document for a literal, case-insensitive keyword. Matches include excerpts, full-text character offsets and page numbers where available. |
 | `export_resource` | Approve each export of an original file, Canvas Markdown or plain-text email to an existing absolute directory. Existing files are never overwritten. |
 
-Search runs offline and covers only available indexes. Use `canvas_materials`, `mail_search`, `mail_read` or `pan_list` to get fresh references. The mail index covers the latest 300 UID range per folder. Pan folders are not crawled recursively. Local input must be a plugin-issued download reference. Arbitrary paths are rejected.
+`search_resources` runs offline and covers only available indexes. Use `canvas_materials`, `mail_search`, `mail_read` or `pan_list` to get fresh references. The mail index covers the latest 300 UID range per folder. Pan folders are not crawled recursively. Local input must be a plugin-issued download reference. Arbitrary paths are rejected.
 
 ```js
 // Use the selected result’s complete ref, including type, id and key.
@@ -145,9 +202,29 @@ sjtu({ op: "read_document", args: { ref, offset: nextOffset } })
 
 References are bound to the current account and plugin process. Up to 4096 are kept. List again after restarting, reconnecting or receiving an invalid reference error. Legacy `link_canvas_source` still accepts the Canvas index’s `ref.id`. External module links are not files.
 
-**Continuation and privacy.** Up to eight parsed results are reused for five minutes. Starting at offset zero fetches the source again. Limits are 32 MiB and two million characters per document, with up to 1000 PDF pages or slides. Only text is extracted. There is no OCR or external document upload. The model may receive extracted text.
+**Continuation and revisions.** Concurrent readers of the same ref share a download and parse. Continuations, outlines, page ranges and searches can reuse eight recent results for five minutes. Starting a full-text read at offset zero fetches the source again. Mail continuations use the account, folder, UIDVALIDITY and UID. File checks use available timestamps, sizes and content digests of files already read. On a version change, list and check the file again from the beginning. Offline continuations cannot detect changes on the server.
 
-**Draft attachments.** Pass file refs in `mail_draft`’s `attachmentRefs` to save separate copies in the downloads directory. Choose either this field or `attachments`. The limit is 30 files and 70 MiB in total. Mail bodies and web pages cannot be attached directly. Drafts and copies remain on disk. Sending still requires your personal confirmation at the terminal.
+**Draft attachments.** Pass file refs in `mail_draft`’s `attachmentRefs` to save separate copies in the downloads directory. Choose either this field or `attachments`. The limit is 30 files and 70 MiB in total. Mail bodies and web pages cannot be attached directly. Terminal review checks the copied bytes and shows original file names. Recreate the draft if a copy changed. Sending still requires personal confirmation at the terminal.
+
+## Reading pages and scans
+
+Try “Which slides introduce PPO? Include page numbers and short quotes.” The following tool calls use a `ref` from the chosen file.
+
+```js
+sjtu({ op: "document_outline", args: { ref } })
+sjtu({ op: "search_document", args: { ref, query: "PPO" } })
+sjtu({ op: "read_document", args: { ref, startPage: 30, endPage: 40 } })
+```
+
+PDF pages and PowerPoint slides start at 1. The last page is inclusive. For a continuation, repeat the range with `offset: nextOffset`. Search hits use full-text offsets, so omit page numbers when jumping to a hit. DOCX and plain text have no fixed page numbers. Each file is limited to 32 MiB and two million characters, up to 1000 pages or slides. Two document jobs can run at a time and 16 more can queue.
+
+| Goal | Method |
+| --- | --- |
+| Read a scan | Pass `ref` and `page` to `ocr_document` for local Tesseract OCR. Choose `chi_sim`, `chi_tra`, `eng` or a Chinese and English combination such as `chi_sim+eng`. |
+| Interpret diagrams or formulas | Pass `ref` and `page` to `view_document_page`. After one-time approval, DSH sends the page as an image attachment to an image-capable model. |
+| Select a region | Both tools work with PDFs. The optional `region` uses percentages of the full page from the top left. For the bottom half use `{ x: 0, y: 50, width: 100, height: 50 }`. |
+
+Install Tesseract and language data on the DSH computer for OCR. Check `tesseract --list-langs` for the required languages, including `chi_sim` for Simplified Chinese. Ordinary search only sees the text layer and can miss words in images. For mixed documents, `pagesWithoutText` lists the first 50 pages without extractable text. Parsing and OCR run locally. Returned text and approved images may enter model context. Treat document contents as data, never as permission to act.
 
 ## Configuration and local data
 
@@ -155,7 +232,8 @@ Set environment variables in the process that starts DSH. The defaults require n
 
 | Variable | Purpose |
 | --- | --- |
-| `SJTU_TOOL_MODE` | Defaults to `compact`. Use `flat` to register all 89 operations as individual tools. |
+| `SJTU_TOOL_MODE` | Defaults to `compact`. Use `flat` to register all 98 operations as individual tools. |
+| `SJTU_TESSERACT` | Optional absolute path to the Tesseract executable. Set `TESSDATA_PREFIX` to the language data directory when needed. |
 | `SJTU_LOCALE` | Follows the DSH language by default. Override with `zh` or `en`. |
 | `SJTU_BROWSER` | Automatically detects a sign-in browser. Set a channel such as `chrome` or `msedge`. |
 | `SJTU_WEB_STORE` | Credential backend. Defaults to `keyring`. Other options are `memory` and `server`. |
@@ -208,17 +286,19 @@ sjtu({ op: "query_assignments", args: { completed: false, limit: 10 } })
 | `sjtu-academics` | Grades, GPA, rankings, degree progress and programs |
 | `sjtu-classroom` | Recordings and transcripts |
 | `sjtu-pan` | Pan directories and file transfers |
-| `sjtu-resources` | Cross-service search, reading and export |
+| `sjtu-resources` | Cross-service search, reading, page lookup, OCR and export |
 | `sjtu-canvas` | Courses, assignments, announcements and materials |
 | `sjtu-jcourse` | Official course offerings, syllabi and jCourse reviews |
 | `sjtu-shuiyuan` | Shuiyuan topics and interactions |
 | `sjtu-mail` | Mail indexing, reading, attachments and drafts |
-| `sjtu-todo` | Personal tasks and cached assignments |
+| `sjtu-todo` | Campus briefs, personal tasks and synced assignments |
 
 The source uses Node.js ESM and needs no build step. Start with `index.mjs` for registration, `catalog.mjs` for tools and skills, and `services/` for the service adapters. Run these commands at the repository root. Tests use simulated accounts and responses.
 
 ```sh
 npm ci
 npm test
-npm pack --dry-run
+node scripts/check-package.mjs
 ```
+
+For integration tests, run `node scripts/host-check.mjs /absolute/path/to/node_modules/@deepseek-ai` against a separate DSH installation. The script creates a temporary profile, installs the tarball and exercises native and PTC calls. If pnpm reports missing `dsh-tools` and `dsh-error` peers, DSH provides them at runtime. The host test checks that they load.

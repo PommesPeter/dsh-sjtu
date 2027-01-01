@@ -22,6 +22,7 @@ import {
 } from './canvas-api.mjs';
 import { hideCredentials } from './canvas-text.mjs';
 import { exportSource } from './canvas-export.mjs';
+import { changedStamp, fileStamp, olderStamp, refreshSnapshot } from './canvas-version.mjs';
 
 // 每个账号独立保存课程目录、分课资料索引和待办快照。网络请求在事务外完成。
 function cache(io, write, work) {
@@ -57,7 +58,7 @@ const coverage = (scope, warnings) => ({
 });
 const missing = '尚未同步课程目录，请先运行 sjtu_refresh_canvas_courses。';
 
-function status(_, io) {
+export function status(_, io) {
   const credentialSaved = !!io.account('canvas');
   const index = credentialSaved ? cache(io, false, (get) => get('courses')) : null;
   return {
@@ -68,8 +69,9 @@ function status(_, io) {
   };
 }
 
-async function refreshCourses(_, io) {
+async function refreshCourses(io, check) {
   const rows = await courses(io, false, true);
+  check();
   io.canvasActivityCache?.clear();
   return cache(io, true, (get, put) => {
     const old = new Map(get('courses')?.courses.map((c) => [c.id, c]));
@@ -84,6 +86,7 @@ async function refreshCourses(_, io) {
         archived,
         contentSyncedAt: previous?.contentSyncedAt ?? null,
         error: previous?.error ?? null,
+        ...(previous?.failedSections && { failedSections: previous.failedSections }),
       };
     });
     // 目录不再返回的课程仍保留本地资料及已有引用，重新出现时恢复上游状态。
@@ -120,6 +123,10 @@ function source(courseId, row) {
     kind,
     id,
     title,
+    ...(kind === 'file' && fileStamp(row)),
+    ...(row.kind === 'announcement' && { announcement: true }),
+    ...(row.postedAt && { postedAt: cleanTime(row.postedAt) }),
+    ...(row.submissionFor && { submissionFor: hideCredentials(row.submissionFor) }),
     dueAt: cleanTime(row.dueAt),
   };
 }
@@ -131,7 +138,7 @@ function sectionError(io, error) {
   return '获取失败，保留已有缓存。';
 }
 
-async function refreshCourse({ courseId }, io) {
+async function refreshCourse({ courseId }, io, check) {
   checkId(courseId, io);
   const find = (index) =>
     index?.courses.find((c) => c.id === courseId) ??
@@ -143,23 +150,37 @@ async function refreshCourse({ courseId }, io) {
     let error = null;
     try {
       const items = await materialSection(io, courseId, key);
-      updates[key] = items.map((row) => source(courseId, row));
+      const syncedAt = now();
+      updates[key] = items.map((row) => ({ ...source(courseId, row), syncedAt }));
     } catch (e) {
       error = sectionError(io, e);
     }
     branches.push({ key, label, ok: !error, error });
   }
   const warnings = branches.filter((b) => !b.ok).map((b) => `${b.label}：${b.error}`);
+  check();
   io.canvasActivityCache?.clear();
-  return cache(io, true, (get, put) => {
+  const current = new Map();
+  const previous = new Set();
+  const result = cache(io, true, (get, put) => {
     const index = get('courses');
     const course = find(index);
     const key = `sources:${courseId}`;
     if (Object.keys(updates).length) {
-      put(key, { ...get(key), ...updates });
+      const old = get(key);
+      for (const rows of Object.values(old ?? {})) for (const row of rows) previous.add(row.ref.id);
+      const merged = { ...old, ...updates };
+      put(key, merged);
+      for (const section of Object.keys(sections)) {
+        for (const row of merged[section] ?? []) {
+          const first = current.get(row.ref.id);
+          if (!first || olderStamp(first, row)) current.set(row.ref.id, row);
+        }
+      }
       course.contentSyncedAt = now();
     }
     course.error = warnings.join('\n') || null;
+    course.failedSections = branches.filter((b) => !b.ok).map((b) => b.key);
     put('courses', index);
     return {
       courseId,
@@ -171,11 +192,23 @@ async function refreshCourse({ courseId }, io) {
       freshness: fresh(course.contentSyncedAt),
     };
   });
+  // Never evict a whole course on partial failure, or touch downloaded copies on disk.
+  io.refs?.invalidate((entry) => {
+    if (entry.type !== 'canvas' || entry.source?.courseId !== courseId) return false;
+    const row = current.get(entry.id);
+    if (!row) return result.complete || previous.has(entry.id);
+    return entry.isFile && !olderStamp(row, entry.stamp) && changedStamp(entry.stamp, fileStamp(row));
+  });
+  return result;
 }
 
-function* sources(get, courseId) {
+function* sources(get, courseId, failed = []) {
   const groups = get(`sources:${courseId}`);
-  if (groups) for (const key of Object.keys(sections)) yield* groups[key] ?? [];
+  if (groups)
+    for (const key of Object.keys(sections)) {
+      if (!failed.includes(key)) yield* groups[key] ?? [];
+      else for (const row of groups[key] ?? []) yield { ...row, stale: true };
+    }
 }
 
 export function search(args, io, all = false) {
@@ -183,18 +216,33 @@ export function search(args, io, all = false) {
   if (args.courseId !== undefined) checkId(args.courseId, io);
   if (args.kind !== undefined && !['file', 'page', 'assignment', 'discussion', 'link'].includes(args.kind))
     io.fail('资料类型应为 file、page、assignment、discussion 或 link。');
+  const recent = new Map(
+    io.refs
+      ?.recent('canvas')
+      .filter((r) => r.type === 'canvas' && r.isFile)
+      .map((r) => [r.id, r]),
+  );
   return cache(io, false, (get) => {
     const index = get('courses');
     const courses = (index?.courses ?? []).filter(
-      (c) => args.courseId === undefined || c.id === args.courseId,
+      (c) => (!args.activeOnly || !c.archived) && (args.courseId === undefined || c.id === args.courseId),
     );
     const warnings = !index ? [missing] : courses.length ? [] : ['未找到课程。'];
     const unique = new Map();
     for (const c of courses) {
       if (c.error || !c.contentSyncedAt) warnings.push(`${c.name}：${c.error || '尚未同步资料。'}`);
-      for (const row of sources(get, c.id)) {
+      for (let row of sources(get, c.id, c.failedSections)) {
         if (args.kind && row.kind !== args.kind) continue;
-        if (!unique.has(row.ref.id) && matches(row.title, args.query)) unique.set(row.ref.id, row);
+        const live = recent.get(row.ref.id);
+        if (live && olderStamp(row, live.stamp))
+          row = { ...row, title: live.title, ...live.stamp, newerLiveVersion: true };
+        const first = unique.get(row.ref.id);
+        if (matches(row.title, args.query) && (!first || row.announcement || olderStamp(first, row)))
+          unique.set(row.ref.id, {
+            ...row,
+            courseName: c.name,
+            syncedAt: row.syncedAt ?? (row.stale ? null : c.contentSyncedAt),
+          });
       }
     }
     return {
@@ -224,7 +272,7 @@ function archived(get) {
   );
 }
 
-async function refreshAssignments(_, io) {
+async function refreshAssignments(io, check) {
   const excluded = cache(io, false, archived);
   const remote = await courses(io, true, true);
   const reactivated = new Map();
@@ -287,7 +335,7 @@ async function refreshAssignments(_, io) {
       }),
     ),
   );
-  io.signal?.throwIfAborted();
+  check();
   const items = perCourse.flat();
   failures.sort((a, b) => a - b);
   return cache(io, true, (get, put) => {
@@ -435,7 +483,7 @@ export default [
     name: 'sjtu_refresh_assignments',
     description: '联网刷新活跃且未归档课程的 Canvas 作业和提交状态，供缓存查询与待办共用。',
     parameters: {},
-    run: refreshAssignments,
+    run: (_, io) => refreshSnapshot(io, 'assignments', (check) => refreshAssignments(io, check)),
   },
   {
     name: 'sjtu_query_assignments',
@@ -453,13 +501,14 @@ export default [
     name: 'sjtu_refresh_canvas_courses',
     description: '联网刷新 Canvas 课程目录；课程资料需按课另行同步。',
     parameters: {},
-    run: refreshCourses,
+    run: (_, io) => refreshSnapshot(io, 'courses', (check) => refreshCourses(io, check)),
   },
   {
     name: 'sjtu_refresh_canvas_course',
     description: '按已缓存课程 ID 联网同步资料索引。查看 branches 了解失败分支，失败时保留旧索引。',
     parameters: { courseId },
-    run: refreshCourse,
+    run: (args, io) =>
+      refreshSnapshot(io, 'sources:' + args.courseId, (check) => refreshCourse(args, io, check)),
   },
   {
     name: 'sjtu_link_canvas_source',

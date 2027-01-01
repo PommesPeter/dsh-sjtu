@@ -1,7 +1,7 @@
 import { refField } from './resource-refs.mjs';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import readline from 'node:readline';
 import nodemailer from 'nodemailer';
@@ -54,7 +54,8 @@ export const draftTool = {
     subject: { type: 'string', required: true, description: '单行邮件主题' },
     text: { type: 'string', required: true, description: '完整纯文本正文' },
     attachmentRefs: {
-      type: 'array', items: refField,
+      type: 'array',
+      items: refField,
       description: '文件 ref 数组，保存副本到下载目录，与 attachments 二选一',
     },
     attachments: {
@@ -73,11 +74,18 @@ export const draftTool = {
     const draftId = randomUUID();
     const dir = join(io.home, 'drafts');
     const created = [];
+    const copies = [];
+    const path = join(dir, draftId + '.json');
+    let ownDraft = false;
     let stored;
     try {
       if (args.attachmentRefs !== undefined) {
-        if (args.attachments !== undefined || !Array.isArray(args.attachmentRefs) ||
-            !args.attachmentRefs.length || args.attachmentRefs.length > 30)
+        if (
+          args.attachments !== undefined ||
+          !Array.isArray(args.attachmentRefs) ||
+          !args.attachmentRefs.length ||
+          args.attachmentRefs.length > 30
+        )
           io.fail('请提供 1–30 个文件引用，不能同时使用 attachments。');
         const entries = args.attachmentRefs.map((ref) => io.refs.resolve(ref, true));
         const { fileBytes } = await import('./resource-files.mjs');
@@ -86,8 +94,12 @@ export const draftTool = {
           const { filename, bytes } = await fileBytes(entry, io, remaining);
           remaining -= bytes.length;
           io.checkBinding?.();
-          const saved = await io.save(draftId + '-' + (created.length + 1) + '-' + filename, new Response(bytes));
+          const saved = await io.save(
+            draftId + '-' + (created.length + 1) + '-' + filename,
+            new Response(bytes),
+          );
           created.push(saved.path);
+          copies.push({ file: basename(saved.path), name: filename, digest: io.savedDigest(saved.path) });
         }
         draft.attachments = created.map((file) => basename(file)).join('\n');
         validate(draft, io);
@@ -95,10 +107,19 @@ export const draftTool = {
       stored = from ? { ...draft, from } : draft;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       io.checkBinding?.();
-      await writeFile(join(dir, draftId + '.json'), JSON.stringify(stored), {
-        flag: 'wx', mode: 0o600, signal: io.signal,
-      });
+      const handle = await open(path, 'wx', 0o600);
+      ownDraft = true;
+      try {
+        await handle.writeFile(JSON.stringify(copies.length ? { ...stored, copies } : stored), {
+          signal: io.signal,
+        });
+        io.checkBinding?.();
+        for (const ref of args.attachmentRefs ?? []) io.refs.resolve(ref, true);
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
+      if (ownDraft) created.push(path);
       await Promise.allSettled(created.map((path) => unlink(path)));
       throw error;
     }
@@ -112,10 +133,13 @@ export const draftTool = {
 };
 
 // Snapshot once so that SMTP uses exactly the files shown at review time.
-async function loadFiles(names, io) {
+async function loadFiles(names, io, copies) {
   const files = [];
   let remaining = maxBytes;
-  for (const filename of names ? names.split('\n') : []) {
+  const list = names ? names.split('\n') : [];
+  if (copies !== undefined && (!Array.isArray(copies) || copies.length !== list.length))
+    io.fail('草稿附件清单已更改，请重新创建草稿。');
+  for (const [index, filename] of list.entries()) {
     const path = join(io.home, 'downloads', filename);
     if (!constants.O_NOFOLLOW && !(await lstat(path).catch(() => null))?.isFile()) {
       io.fail('无法打开附件，请检查下载目录中的文件。');
@@ -129,7 +153,18 @@ async function loadFiles(names, io) {
       const content = await file.readFile({ signal: io.signal });
       if (content.length !== stat.size) io.fail('附件大小已更改，请重新核对。');
       remaining -= content.length;
-      files.push({ filename, content });
+      const copy = copies?.[index];
+      if (
+        copies &&
+        (copy?.file !== filename ||
+          !copy.name ||
+          typeof copy.name !== 'string' ||
+          /[\\/:]/.test(copy.name) ||
+          controls.test(copy.name) ||
+          createHash('sha256').update(content).digest('hex') !== copy.digest)
+      )
+        io.fail('草稿附件副本已更改，请重新核对并创建草稿。', 'SJTU_RESOURCE_CHANGED');
+      files.push({ filename: copy?.name ?? filename, content });
     } finally {
       await file.close();
     }
@@ -179,7 +214,7 @@ export async function sendDraft(id, io) {
     to: draft.to.split(', '),
     subject: draft.subject,
     text: draft.text,
-    attachments: await loadFiles(draft.attachments, io),
+    attachments: await loadFiles(draft.attachments, io, parsed.copies),
   };
   io.signal?.throwIfAborted();
   if (!(await confirm(message, io.signal))) return { sent: false, cancelled: true };

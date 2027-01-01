@@ -7,15 +7,25 @@ export function createMailCache() {
   function clear() {
     current?.controller.abort();
     current?.folders.clear();
+    current?.bodies.clear();
+    current?.pendingBodies.clear();
     current = undefined;
   }
   return {
     clear,
-    forUser(user) {
-      if (current?.user !== user) {
+    forUser(user, owner) {
+      if (current?.user !== user || (owner && current?.owner && current.owner !== owner)) {
         clear();
-        current = { user, controller: new AbortController(), folders: new Map(), syncing: false };
+        current = {
+          user,
+          controller: new AbortController(),
+          folders: new Map(),
+          bodies: new Map(),
+          pendingBodies: new Map(),
+          syncing: false,
+        };
       }
+      if (owner) current.owner = owner;
       return current;
     },
   };
@@ -82,6 +92,6 @@ export function searchSnapshot(snapshot, criteria, offset, limit) {
     coverage: coverage(snapshot),
     total: items.length,
     nextOffset: offset + limit < items.length ? offset + limit : null,
-    items: items.slice(offset, offset + limit).map(({ attachmentIndex, ...item }) => item),
+    items: items.slice(offset, offset + limit).map(({ attachmentIndex, messageId, ...item }) => item),
   };
 }

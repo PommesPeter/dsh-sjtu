@@ -2,6 +2,7 @@ import { extname, isAbsolute } from 'node:path';
 import TurndownService from 'turndown';
 import { body, fileResponse, origin } from './canvas-api.mjs';
 import { hideCredentials } from './canvas-text.mjs';
+import { changedStamp } from './canvas-version.mjs';
 
 function markdown($, baseUrl) {
   $('script,style,iframe,noscript,template,object,embed').remove();
@@ -39,10 +40,23 @@ export async function exportSource(source, { directory, name }, io) {
     io.fail('请使用不含路径的文件名。');
   let result;
   if (source.kind === 'file') {
-    const { filename, response, size } = await fileResponse(source.id, io);
-    const original = hideCredentials(filename);
-    const target = name ? withExtension(name.trim(), extname(original)) : original;
-    result = await io.exportFile(directory, target, response, size);
+    const save = (filename, response, size) => {
+      io.checkBinding?.();
+      const original = hideCredentials(filename);
+      const target = name ? withExtension(name.trim(), extname(original)) : original;
+      return io.exportFile(directory, target, response, size);
+    };
+    // The legacy source ID may also have a verified read in this process.
+    const entry = io.refs?.recent('canvas').find((r) => r.type === 'canvas' && r.id === source.ref?.id);
+    if (entry) {
+      if (changedStamp(source, entry.stamp))
+        io.fail('课程索引与最近读取的文件版本不一致，请同步并核对。', 'SJTU_RESOURCE_CHANGED');
+      const { consumeFile } = await import('./resource-files.mjs');
+      result = await consumeFile(entry, io, save);
+    } else {
+      const { filename, response, size } = await fileResponse(source.id, io, { expected: source });
+      result = await save(filename, response, size ?? source.bytes);
+    }
   } else {
     let url = `${origin}/courses/${source.courseId}/modules/items/${source.id}`;
     let text = '';

@@ -1,6 +1,7 @@
 import { load } from 'cheerio/slim';
 import { z } from 'zod';
 import { hideCredentials, plainText } from './canvas-text.mjs';
+import { fileStamp, changedStamp } from './canvas-version.mjs';
 
 const origin = 'https://oc.sjtu.edu.cn';
 const root = `${origin}/api/v1/`;
@@ -39,22 +40,21 @@ async function request(io, url, redirect = 'error', signal) {
   });
 }
 
-export const authError =
-  'Canvas 令牌已失效或无权访问，请通过 /sjtu login 重新授权或检查 SJTU_CANVAS_TOKEN。';
+export const authError = 'Canvas 令牌已失效或无权访问，请通过 /sjtu login 重新授权或检查 SJTU_CANVAS_TOKEN。';
 
 function checkResponse(response, io) {
   if (response.status === 401) io.fail(authError);
   if (!response.ok) io.fail(`Canvas 请求失败（HTTP ${response.status}）。`);
 }
 
-async function detail(io, path) {
+export async function detail(io, path) {
   const response = await request(io, new URL(path, root));
   checkResponse(response, io);
   return response.json();
 }
 
 // Canvas 用 Link 提供不透明分页参数；只允许继续同一个接口。
-async function list(io, path, onUnavailable, signal) {
+async function list(io, path, onUnavailable, signal, maxRows = Infinity) {
   let url = new URL(path, root);
   url.searchParams.set('per_page', '100');
   const endpoint = url.pathname;
@@ -74,7 +74,10 @@ async function list(io, path, onUnavailable, signal) {
     checkResponse(response, io);
     const data = await response.json();
     if (!Array.isArray(data)) io.fail('Canvas 返回的列表格式异常。');
-    rows.push(...data);
+    for (const row of data) {
+      rows.push(row);
+      if (rows.length >= maxRows) return rows;
+    }
     const next = response.headers.get('link')?.match(/<([^>]+)>\s*;\s*rel="?next\b/i)?.[1];
     url = next ? new URL(next, url) : null;
   }
@@ -82,7 +85,12 @@ async function list(io, path, onUnavailable, signal) {
 }
 
 async function courses(io, active, withArchive = false, signal) {
-  const rows = await list(io, `courses?include[]=term${active ? '&enrollment_state=active' : ''}`, undefined, signal);
+  const rows = await list(
+    io,
+    `courses?include[]=term${active ? '&enrollment_state=active' : ''}`,
+    undefined,
+    signal,
+  );
   const unique = new Map(rows.map((course) => [course.id, course]));
   return [...unique.values()]
     .filter((c) => validId(c.id))
@@ -195,6 +203,11 @@ export function createCanvasActivityCache({ ttlMs = 30_000, maxEntries = 8, maxI
     get pendingSize() {
       return latestTokens.size;
     },
+    isCurrent(ticket) {
+      return (
+        ticket?.epoch === epoch && accountId === ticket.owner && latestTokens.get(ticket.key) === ticket.token
+      );
+    },
     release(ticket) {
       if (!ticket?.owner) return;
       if (epoch !== ticket.epoch || accountId !== ticket.owner) return;
@@ -207,7 +220,7 @@ export function createCanvasActivityCache({ ttlMs = 30_000, maxEntries = 8, maxI
       if (epoch !== ticket.epoch || accountId !== ticket.owner) return false;
       if (latestTokens.get(ticket.key) !== ticket.token) return false;
       latestTokens.delete(ticket.key);
-      if (value.unavailableCourses?.length > 0) return false;
+      if (value.unavailableCourses?.length > 0 || value.unavailable?.length > 0) return false;
       if (value.items.length > maxItems) return false;
       if (Buffer.byteLength(JSON.stringify(value), 'utf8') > 512 * 1024) return false;
       entries.delete(ticket.key);
@@ -220,7 +233,7 @@ export function createCanvasActivityCache({ ttlMs = 30_000, maxEntries = 8, maxI
   };
 }
 
-async function activity(args, io, isAssignment) {
+async function activity(args, io, isAssignment, { all = false, archived } = {}) {
   const paginate = page(args, io);
   const include = assignmentFilter(args, io);
   const singleCourse = args.courseId === undefined ? null : checkId(args.courseId, io);
@@ -235,13 +248,19 @@ async function activity(args, io, isAssignment) {
     args.endAt ?? '',
     args.unreadOnly ?? '',
   ]);
-  const cached = offset > 0 && io.canvasActivityCache ? io.canvasActivityCache.get(owner, filterKey) : null;
+  const cache = all ? undefined : io.canvasActivityCache;
+  const cached = offset > 0 && cache?.get(owner, filterKey);
   if (cached) {
     return { ...paginate(cached.items), unavailableCourses: [...cached.unavailableCourses] };
   }
-  const ticket = io.canvasActivityCache && owner ? io.canvasActivityCache.begin(owner, filterKey) : null;
+  const ticket = cache?.begin(owner, filterKey);
   try {
-    const selected = singleCourse === null ? await courses(io, true) : [{ id: singleCourse }];
+    const selected =
+      singleCourse !== null
+        ? [{ id: singleCourse }]
+        : (await courses(io, true, !!archived)).filter(
+            (c) => !archived || (!c.archived && (c.explicitActive || !archived.has(c.id))),
+          );
     const batchCtrl = new AbortController();
     const batchSignal = io.signal ? AbortSignal.any([io.signal, batchCtrl.signal]) : batchCtrl.signal;
     const perCourse = new Array(selected.length);
@@ -309,18 +328,16 @@ async function activity(args, io, isAssignment) {
     const unavailableCourses = [...new Set(unavailable)].sort((a, b) => a - b);
     if (
       ticket &&
-      io.canvasActivityCache &&
+      cache &&
       !batchSignal.aborted &&
       unavailableCourses.length === 0 &&
       io.account?.('canvas') === owner
     ) {
-      io.canvasActivityCache.commit(ticket, { items, unavailableCourses });
+      cache.commit(ticket, { items, unavailableCourses });
     }
-    return { ...paginate(items), unavailableCourses };
+    return { ...(all ? { items } : paginate(items)), unavailableCourses };
   } finally {
-    if (ticket && io.canvasActivityCache) {
-      io.canvasActivityCache.release(ticket);
-    }
+    cache?.release(ticket);
   }
 }
 
@@ -362,7 +379,7 @@ export async function materialSection(io, id, section, args = {}, unavailable) {
       if (a.published === false) continue;
       add('assignment', a.id, a.name, { dueAt: a.due_at || null });
       for (const f of a.submission?.attachments || []) {
-        add('file', f.id, f.display_name || f.filename, { submissionFor: a.name, bytes: f.size });
+        add('file', f.id, f.display_name || f.filename, { submissionFor: a.name, ...fileStamp(f) });
       }
     }
   }
@@ -370,9 +387,12 @@ export async function materialSection(io, id, section, args = {}, unavailable) {
     for (const p of await get('pages')) add('page', p.url, p.title);
   }
   if (section === 'discussions') {
-    if (want('discussion')) for (const d of await get('discussion_topics')) add('discussion', d.id, d.title);
+    if (want('discussion'))
+      for (const d of await get('discussion_topics'))
+        add('discussion', d.id, d.title, { postedAt: d.posted_at });
     if (want('announcement'))
-      for (const d of await get(announcementsPath)) add('announcement', d.id, d.title);
+      for (const d of await get(announcementsPath))
+        add('announcement', d.id, d.title, { postedAt: d.posted_at });
   }
   if (section === 'modules' && args.kind !== 'announcement') {
     // 有些课程关闭文件或页面入口，仅在模块中提供资料。
@@ -399,6 +419,26 @@ async function materials(args, io) {
   const id = checkId(args.courseId, io);
   if (args.kind !== undefined && !kinds.includes(args.kind))
     io.fail(`资料类型应为 ${kinds.join('、')} 之一。`);
+  const cache = io.canvasActivityCache;
+  const owner = io.account?.('canvas');
+  const key = JSON.stringify(['materials', id, args.kind ?? '', args.query ?? '']);
+  const cached = args.offset > 0 && cache?.get(owner, key);
+  if (cached) return { courseId: id, ...paginate(cached.items), unavailable: [] };
+  const ticket = cache?.begin(owner, key);
+  try {
+    const result = await collectMaterials(args, io, id);
+    io.signal?.throwIfAborted();
+    io.checkBinding?.();
+    if (ticket && !cache.isCurrent(ticket))
+      io.fail('资料列表已刷新，请改用最新结果或重新查询。', 'SJTU_STALE_REQUEST');
+    cache?.commit(ticket, result);
+    return { courseId: id, ...paginate(result.items), unavailable: result.unavailable };
+  } finally {
+    cache?.release(ticket);
+  }
+}
+
+async function collectMaterials(args, io, id) {
   const unavailable = [];
   const found = new Map();
   for (const section of Object.keys(sections)) {
@@ -408,10 +448,10 @@ async function materials(args, io) {
       if (item.module) found.get(key).module = item.module;
     }
   }
-  return { courseId: id, ...paginate([...found.values()]), unavailable };
+  return { items: [...found.values()], unavailable };
 }
 
-function validPage(id) {
+export function validPage(id) {
   return (
     typeof id === 'string' && id && !/[/?#\\]/.test(id) && !/^\.{1,2}$/.test(id) && hideCredentials(id) === id
   );
@@ -433,31 +473,52 @@ export async function body({ courseId, kind, id }, io) {
   return { item, url, $: load(item.body || item.description || item.message || '') };
 }
 
-async function read({ courseId, kind, id }, io) {
-  const { item, $ } = await body({ courseId, kind, id }, io);
+export function canvasContent($, courseId, attachments = [], scoped = true) {
+  $('script,style,noscript,template,[hidden],[aria-hidden="true"]').remove();
   const files = new Map();
-  for (const file of item.attachments || []) files.set(file.id, file.display_name || file.filename);
+  for (const file of attachments ?? []) {
+    if (validId(file.id) && file.locked_for_user !== true)
+      files.set(file.id, { name: file.display_name || file.filename, ...fileStamp(file) });
+  }
   for (const a of $('a[href]')) {
     const url = URL.parse($(a).attr('href'), origin);
-    const fileId =
-      url?.origin === origin &&
-      url.pathname.match(/^\/(?:api\/v1\/)?(?:courses\/\d+\/)?files\/(\d+)(?:\/|$)/)?.[1];
-    if (fileId && !files.has(Number(fileId)))
-      files.set(Number(fileId), $(a).text().trim() || `文件 ${fileId}`);
+    if (url?.origin !== origin || url.username || url.password) continue;
+    const match = url.pathname.match(/^\/(?:api\/v1\/)?(?:courses\/(\d+)\/)?files\/(\d+)(?:\/|$)/);
+    if (!match || (scoped && Number(match[1]) !== courseId)) continue;
+    const fileId = Number(match[2]);
+    if (validId(fileId) && !files.has(fileId)) files.set(fileId, { name: $(a).text().trim() });
   }
+  return {
+    text: plainText($, $('body').length ? $('body') : $.root()),
+    files: [...files].map(([fileId, { name, ...stamp }]) => ({
+      fileId,
+      name: hideCredentials(name || `文件 ${fileId}`),
+      ...stamp,
+    })),
+  };
+}
+
+async function read({ courseId, kind, id }, io) {
+  const { item, $ } = await body({ courseId, kind, id }, io);
   return {
     courseId,
     kind,
     id,
     title: item.title || item.name,
-    text: plainText($, $('body').length ? $('body') : $.root()),
+    ...canvasContent($, courseId, item.attachments, false),
     ...(kind === 'assignment' ? assignment(item) : {}),
-    files: [...files].map(([fileId, name]) => ({ fileId, name: hideCredentials(name || `文件 ${fileId}`) })),
   };
 }
 
-export async function fileResponse(fileId, io) {
-  const meta = await detail(io, `files/${checkId(fileId, io)}`);
+export async function fileResponse(fileId, io, { ref, expected, courseScope, preflight } = {}) {
+  const prefix = courseScope === undefined ? '' : 'courses/' + checkId(courseScope, io) + '/';
+  const meta = await detail(io, prefix + 'files/' + checkId(fileId, io));
+  if (meta.id != null && String(meta.id) !== String(fileId)) io.fail('Canvas 返回了其他文件，请重新查询。');
+  if (meta.locked_for_user === true) io.fail('Canvas 文件尚未开放。', 'SJTU_FILE_LOCKED');
+  preflight?.(meta);
+  if (ref) io.refs.confirmFile(ref, fileStamp(meta));
+  if (expected && changedStamp(expected, fileStamp(meta)))
+    io.fail('Canvas 文件已更新，请重新同步课程资料。', 'SJTU_RESOURCE_CHANGED');
   const url = meta.url && URL.parse(meta.url, origin);
   if (!url || url.origin !== origin) io.fail('Canvas 文件地址无效或文件尚未开放。');
   let response = await request(io, url, 'manual');

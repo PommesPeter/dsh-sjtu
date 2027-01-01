@@ -20,6 +20,12 @@ https://github.com/PommesPeter/dsh-sjtu
 
 也可以直接选择下载好的 `.tgz` 文件。Web 版支持[命令行安装](docs/guide.md#web-命令行)。
 
+使用 DSH 的[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md)时，在「插件 → 发现 → 添加索引源」填入下方地址。这是本项目维护的独立索引，安装来源固定到已发布的 Git 提交。
+
+```text
+https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
+```
+
 安装后，在对话框输入 `/sjtu` 查看命令列表。试试 `/sjtu news 考试`，从最新一页教务通知中筛出与考试有关的消息。
 
 升级后没有 `/sjtu`？从终端运行 `dsh-sjtu doctor --profile desktop`。未配置该命令时请看[独立诊断](docs/guide.md#独立诊断)。

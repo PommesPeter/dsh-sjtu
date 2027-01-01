@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": {
+    "zh": "上海交大校园服务（非官方）",
+    "en": "SJTU Campus Services (unofficial)"
+  },
+  "description": {
+    "zh": "由 dsh-sjtu 维护者发布的 DeepSeek Harness 插件索引。",
+    "en": "DeepSeek Harness plugin index maintained by the dsh-sjtu project."
+  },
+  "plugins": [
+    {
+      "name": "dsh-sjtu",
+      "title": {
+        "zh": "上海交大校园服务",
+        "en": "SJTU Campus Services"
+      },
+      "description": {
+        "zh": "查询课表、搜索 Canvas 课件原文与评分标准、整理作业和个人待办。",
+        "en": "Check timetables, search Canvas course materials and rubrics, and organize deadlines and personal tasks."
+      },
+      "author": "PommesPeter",
+      "homepage": "https://github.com/PommesPeter/dsh-sjtu",
+      "repository": {
+        "url": "https://github.com/PommesPeter/dsh-sjtu"
+      },
+      "versions": [
+        {
+          "version": "1.9.0",
+          "publishTimestamp": 1798820521,
+          "engines": {
+            "dsh": ">=0.3.0-rc.4 <0.4.0-0 || 0.4.0-rc.1 || 0.4.0-rc.2"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/PommesPeter/dsh-sjtu",
+            "commit": "5f700e805ee105b29d4530c33750fe9a6a7676c8"
+          }
+        }
+      ]
+    }
+  ]
+}

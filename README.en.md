@@ -20,6 +20,12 @@ https://github.com/PommesPeter/dsh-sjtu
 
 You can also select a downloaded `.tgz` file. Web profiles support [CLI installation](docs/guide.en.md#web-cli).
 
+For the optional [DSH plugin index](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md), use **Plugins → Discover → Add index source** with the address below. This project-maintained index pins installations to released Git commits.
+
+```text
+https://raw.githubusercontent.com/PommesPeter/dsh-sjtu/main/market.json
+```
+
 After installing, enter `/sjtu` in chat to list the commands. Try `/sjtu news 考试` to filter the latest page of academic notices for exams.
 
 Missing `/sjtu` after an upgrade? Run `dsh-sjtu doctor --profile desktop` in a terminal. See [Standalone diagnostics](docs/guide.en.md#standalone-diagnostics) if the executable is not on your PATH.
